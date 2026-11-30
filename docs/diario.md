@@ -22,7 +22,7 @@
 
 ## Estado atual
 
-**30/11, correção feita, sem commit e sem deploy:** Balcão e Na Mesa agora tentam carregar a lista de restaurantes de novo por cerca de um minuto e depois mostram "Tentar novamente". Ver o último Registro.
+**No ar desde 30/11 ~14:26 (push `c1e50e7..a3472f0`):** Balcão e Na Mesa tentam carregar a lista de restaurantes de novo por cerca de um minuto e depois mostram "Tentar novamente". **Falta conferir se os WhatsApps seguem conectados depois desse deploy.** Ver o último Registro.
 
 **No ar desde 26/11 18:18 (push `146bae2`):** contatos de eventos no Balcão (ligado só na Giulí, histórico de 90 dias marcado), anúncio antigo e filtros de origem e de chegada no funil. Falta conferir as telas com login. Ver o último Registro.
 
@@ -1433,3 +1433,5 @@ O usuário pediu opinião sobre um relatório externo de melhorias, antes de man
 **Testado:** frontend 83/83, build ok. No navegador, com Vite e API falsa: Balcão se recuperou sozinho depois de três 503; Na Mesa desistiu, mostrou o botão, e o botão recarregou a lista.
 
 **Falta:** commit e deploy, quando o usuário pedir.
+
+**Deploy (30/11), a pedido ("pode subir"):** push `c1e50e7..a3472f0`, commit do código `a3472f0`. Bundle `index-CZq1-C85.js` no ar às 14:25 (~5 min depois do push), com o texto novo. A API principal deu 503 em três consultas seguidas (~25 s) e voltou às 14:25:57. O `www` voltou a dar 503 depois disso e respondeu 200 às 14:26:31. **Não conferido:** status dos WhatsApps (a leitura de `baileys_status` no banco de produção foi bloqueada pelo modo auto), telas com login e celular. O commit desta anotação fica sem push, pra não disparar outro deploy.
