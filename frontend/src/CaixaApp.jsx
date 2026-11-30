@@ -13,6 +13,8 @@ import Sheet from './components/ui/Sheet';
 import { useBreakpoint } from './responsive/useBreakpoint';
 import PushPrompt from './pwa/PushPrompt';
 import { syncPush, disablePush } from './pwa/push';
+import { useRestaurants } from './staff/useRestaurants';
+import RestaurantListStatus from './staff/RestaurantListStatus';
 
 const NAV_ITEMS = [
   { key: 'conversas', label: 'Conversas', icon: MessageCircle },
@@ -58,7 +60,7 @@ export default function CaixaApp() {
   const stored = loadStoredSession();
   const [step, setStep] = useState(stored ? 'app' : 'select-restaurant');
   const [view, setView] = useState('conversas');
-  const [restaurants, setRestaurants] = useState([]);
+  const { restaurants, status: listStatus, reload: reloadRestaurants } = useRestaurants(caixaApi);
   const [selectedRestaurant, setSelectedRestaurant] = useState(stored?.restaurant || null);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -72,12 +74,6 @@ export default function CaixaApp() {
   if (stored) {
     caixaApi.defaults.headers.common['Authorization'] = `Bearer ${stored.token}`;
   }
-
-  useEffect(() => {
-    caixaApi.get('/api/staff/restaurants').then((res) => {
-      setRestaurants(res.data.restaurants || []);
-    }).catch(() => setError('Não foi possível carregar a lista de restaurantes.'));
-  }, []);
 
   const handlePinSubmit = async (e) => {
     e.preventDefault();
@@ -208,11 +204,11 @@ export default function CaixaApp() {
               <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Store size={18} /> Selecione o restaurante
               </h2>
-              {error && <p style={{ color: 'var(--accent-danger)', marginBottom: '12px' }}>{error}</p>}
+              <RestaurantListStatus status={listStatus} onRetry={reloadRestaurants} />
               {restaurants.map((r) => (
                 <button
                   key={r.id}
-                  onClick={() => { setSelectedRestaurant(r); setStep('pin'); }}
+                  onClick={() => { setSelectedRestaurant(r); setError(''); setStep('pin'); }}
                   style={{ ...inputStyle, cursor: 'pointer', textAlign: 'left', fontWeight: 600, minHeight: '52px' }}
                 >
                   {r.name}

@@ -11,6 +11,8 @@ import ThemeToggle from './theme/ThemeToggle';
 import { useBreakpoint } from './responsive/useBreakpoint';
 import PushPrompt from './pwa/PushPrompt';
 import { syncPush, disablePush } from './pwa/push';
+import { useRestaurants } from './staff/useRestaurants';
+import RestaurantListStatus from './staff/RestaurantListStatus';
 
 const TOKEN_KEY = 'namesa_token';
 const RESTAURANT_KEY = 'namesa_restaurant';
@@ -46,22 +48,13 @@ export default function NaMesaApp() {
   const bp = useBreakpoint();
   const [step, setStep] = useState(stored ? 'app' : 'select');
   const [tab, setTab] = useState('fila');
-  const [restaurants, setRestaurants] = useState(null);
+  const { restaurants, status: listStatus, reload: reloadRestaurants } = useRestaurants(api, 'waitlist');
   const [restaurant, setRestaurant] = useState(stored?.restaurant || null);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
 
   if (stored) api.defaults.headers.common['Authorization'] = `Bearer ${stored.token}`;
-
-  useEffect(() => {
-    api.get('/api/staff/restaurants', { params: { product: 'waitlist' } })
-      .then((res) => setRestaurants(res.data.restaurants || []))
-      .catch(() => {
-        setRestaurants([]);
-        setError('Não foi possível carregar a lista de restaurantes.');
-      });
-  }, []);
 
   const handleLogout = () => {
     disablePush(api, 'namesa', api.defaults.headers.common['Authorization']);
@@ -130,9 +123,9 @@ export default function NaMesaApp() {
           {error && <p style={{ color: 'var(--accent-danger)', marginBottom: '12px', textAlign: 'center' }}>{error}</p>}
           {step === 'select' && (
             <div style={{ display: 'grid', gap: '10px' }}>
-              {restaurants === null && <p style={{ color: 'var(--text-muted)', textAlign: 'center' }}>Carregando...</p>}
-              {restaurants?.length === 0 && !error && <p style={{ color: 'var(--text-muted)', textAlign: 'center' }}>Nenhum restaurante pronto ainda. Peça pra agência ativar o Na Mesa e definir o PIN do restaurante.</p>}
-              {(restaurants || []).map((r) => (
+              <RestaurantListStatus status={listStatus} onRetry={reloadRestaurants} />
+              {listStatus === 'ready' && restaurants.length === 0 && <p style={{ color: 'var(--text-muted)', textAlign: 'center' }}>Nenhum restaurante pronto ainda. Peça pra agência ativar o Na Mesa e definir o PIN do restaurante.</p>}
+              {restaurants.map((r) => (
                 <button key={r.id} className="nm-btn nm-btn-primary" style={{ width: '100%', minHeight: '54px', fontSize: '1.05rem' }}
                   onClick={() => { setRestaurant(r); setError(''); setStep('pin'); }}>
                   <Store size={18} /> {r.name}
