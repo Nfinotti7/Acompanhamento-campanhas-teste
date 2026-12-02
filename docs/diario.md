@@ -22,7 +22,7 @@
 
 ## Estado atual
 
-**02/12, WHATSAPPS FORA DO AR (6 de 6) — correção commitada, AGUARDANDO DEPLOY.** Causa provada: o WhatsApp recusa a versão embutida no Baileys 7.0.0-rc14 com 405 "Connection Failure" e os 6 ficam em loop de reconexão. Última mensagem gravada: madrugada de 01/12. A correção busca a versão atual do WhatsApp Web ao conectar (`services/waVersion.js`). Reiniciar o app NÃO resolve. Ver o último Registro.
+**02/12, WHATSAPPS VOLTARAM (deploy 18:36, push `a3472f0..bee070c`).** Eram 6 de 6 fora do ar por 405; agora 5 reais `connected` e a Demonstração em `qr`. Causa provada: o WhatsApp recusa a versão embutida no Baileys 7.0.0-rc14 com 405 "Connection Failure" e os 6 ficam em loop de reconexão. Última mensagem gravada: madrugada de 01/12. A correção busca a versão atual do WhatsApp Web ao conectar (`services/waVersion.js`). Reiniciar o app NÃO resolve. Ver o último Registro.
 
 **02/12, "Servidor iniciando" frequente: correção pronta, NÃO enviada.** O servidor passa a segurar o pedido até o banco ficar pronto (até 45 s) e as respostas trazem `X-Process`/`X-Process-Uptime`. Causa provável: processo que reinicia ou acorda do zero e leva ~35 s pra iniciar; ainda sem prova (faltam os logs do hPanel). Ver o último Registro. **Também sem commit:** script `backend/scripts/reset-admin-password.mjs` (senha do admin, 30/11).
 
@@ -1480,3 +1480,9 @@ O usuário pediu opinião sobre um relatório externo de melhorias, antes de man
 **Pra colocar no ar:** push dispara o deploy; sem restart manual. Depois conferir Balcão → WhatsApp de cada casa, mandar mensagem de teste, e ver se chega o acúmulo de mensagens desde 01/12 (se vier, o robô de reservas do Malibu pode responder conversas antigas: avaliar pausar antes).
 
 **Fora do commit (ainda na árvore):** `readyGate` (espera do banco no início) em `server.js` e o script de senha do admin.
+
+**Deploy (02/12 18:36), a pedido ("sobe, faz o que for necessário"):** push `a3472f0..bee070c`. O servidor reiniciou às 18:36:32 e voltou às 18:36:58 (~26 s). Às 18:38 (`baileys_status`, leitura): clientes 5, 7, 8, 9 e 13 `connected`, 27 (Demonstração, nunca pareada) `qr`; sem 405. O `515` no Malibu é o aviso normal de reinício depois de conectar. **Sem QR.** O usuário também mandou o log do hPanel: só 405, `loggedOut=false`, "Última implantação 30/11 14:25", o que confirma a causa.
+
+**IA só no Malibu (dito pelo usuário e conferido no banco, leitura):** só o cliente 9 tem `ai.enabled=true`, sem pausa, `only_ad_leads=true`, 0 números de teste e 1 liberado. Os demais não têm configuração de IA (a Demonstração tem reservas ligadas, mas IA nula). `recoverPendingAiReplies` só olha as últimas 10 min e só clientes com IA ativa.
+
+**Pedido do usuário: a IA responder quem chegou ontem e hoje.** Em andamento: a conferência mostrou que logo após reconectar ainda não tinha entrado nenhuma mensagem acumulada. Ver o resultado no próximo Registro.
