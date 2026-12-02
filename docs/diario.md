@@ -22,6 +22,8 @@
 
 ## Estado atual
 
+**02/12, "Servidor iniciando" frequente: correção pronta, NÃO enviada.** O servidor passa a segurar o pedido até o banco ficar pronto (até 45 s) e as respostas trazem `X-Process`/`X-Process-Uptime`. Causa provável: processo que reinicia ou acorda do zero e leva ~35 s pra iniciar; ainda sem prova (faltam os logs do hPanel). Ver o último Registro. **Também sem commit:** script `backend/scripts/reset-admin-password.mjs` (senha do admin, 30/11).
+
 **No ar desde 30/11 ~14:26 (push `c1e50e7..a3472f0`):** Balcão e Na Mesa tentam carregar a lista de restaurantes de novo por cerca de um minuto e depois mostram "Tentar novamente". **Falta conferir se os WhatsApps seguem conectados depois desse deploy.** Ver o último Registro.
 
 **No ar desde 26/11 18:18 (push `146bae2`):** contatos de eventos no Balcão (ligado só na Giulí, histórico de 90 dias marcado), anúncio antigo e filtros de origem e de chegada no funil. Falta conferir as telas com login. Ver o último Registro.
@@ -1435,3 +1437,23 @@ O usuário pediu opinião sobre um relatório externo de melhorias, antes de man
 **Falta:** commit e deploy, quando o usuário pedir.
 
 **Deploy (30/11), a pedido ("pode subir"):** push `c1e50e7..a3472f0`, commit do código `a3472f0`. Bundle `index-CZq1-C85.js` no ar às 14:25 (~5 min depois do push), com o texto novo. A API principal deu 503 em três consultas seguidas (~25 s) e voltou às 14:25:57. O `www` voltou a dar 503 depois disso e respondeu 200 às 14:26:31. **Não conferido:** status dos WhatsApps (a leitura de `baileys_status` no banco de produção foi bloqueada pelo modo auto), telas com login e celular. O commit desta anotação fica sem push, pra não disparar outro deploy.
+
+### 2026-12-02 — "Servidor iniciando" no PIN do Balcão, com frequência (código pronto, não commitado nem enviado)
+
+**Relato:** print do Balcão (PIN da Giulí) com "Servidor iniciando. Tente de novo em alguns segundos." — "acontecendo com muita frequência". A correção de 30/11 só cobriu a **lista** de restaurantes; o `POST /api/staff/login` recebia o 503 direto.
+
+**O que se sabe (sondagem só de leitura, GET público a cada 15 s):**
+- No mesmo segundo, `furtherads.online` respondia 200 e `www.furtherads.online` respondia 503. São **processos diferentes**, e um deles estava iniciando.
+- O `www` deu 503 na 1ª chamada depois de horas parado em 30/11 (~16:59 UTC) e em 02/12 (18:18), por cerca de 30–40 s, e depois ficou 200. Também deu 503 após o deploy de 30/11. O principal só deu 503 durante o deploy.
+- `initDb()` faz **106 consultas em sequência** a cada início (mais um `ALTER COLUMN ... TYPE` em `whatsapp_contacts` que reescreve a tabela). Só isso já explica boa parte dos ~35 s, mas **não foi medido**.
+- `server.js` não tem `unhandledRejection`/`uncaughtException`: no Node atual, uma promessa rejeitada sem tratamento derruba o processo (suspeita, sem prova).
+
+**Não se sabe:** por que o processo reinicia ou acorda (queda por erro, memória, ou o Hostinger suspendendo por ficar parado). **Precisa dos logs do hPanel** da hora de uma falha, e de saber qual endereço o usuário abre.
+
+**Feito (TDD, backend 781/781):**
+- `services/readyGate.js`: pedido de API ou `/r/` espera o banco ficar pronto por até 45 s e só então recebe 503; página e arquivos não esperam; quem desiste não é atendido depois. Verificado num servidor local com "banco" travado: página abre na hora e a API fica esperando.
+- Cabeçalhos `X-Process` (resumo do id, sem pid) e `X-Process-Uptime` em toda resposta, pra provar de fora quando um processo reinicia. Log "Banco pronto em Ns" na subida.
+
+**Não feito (opções):** pular o `initDb` quando o schema já está atual (corta o início de ~35 s pra poucos segundos, mas mexe no `db.js`); `unhandledRejection` só com log; pinger externo (UptimeRobot) pra o app não dormir, se a causa for ociosidade.
+
+**Também desta sessão (30/11):** `backend/scripts/reset-admin-password.mjs` + `services/adminPasswordReset.js` (3 testes). O usuário rodaria no terminal dele; o resultado não foi informado.
