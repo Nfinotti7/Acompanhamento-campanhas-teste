@@ -15,6 +15,7 @@ import { loadReservationSettings, upcomingReservationsForContact } from './reser
 import { isBotPaused } from './botPause.js';
 import { sendToContact } from './whatsappSender.js';
 import { sendTyping } from './baileysClient.js';
+import { registerRelayHandler } from './relayRegistry.js';
 import { broadcast } from './sseHub.js';
 import { firstName } from './waitlistText.js';
 import { isAiActiveFor } from './aiConfig.js';
@@ -112,6 +113,14 @@ export async function recoverPendingAiReplies(deps = {}) {
   const now = deps.now ? deps.now() : new Date();
   const loadSettings = deps.loadSettings || loadReservationSettings;
   const enqueue = deps.enqueue || handleInboundForAi;
+  // Sem argumentos: últimos 10 min, todos os clientes (a subida do servidor). Com clientId e
+  // windowMs: só aquele cliente, num período maior (ver aiRecoverRelayHandler).
+  const params = [new Date(now.getTime() - (deps.windowMs || RECOVER_WINDOW_MS))];
+  let clientFilter = '';
+  if (deps.clientId != null) {
+    clientFilter = ' AND c.client_id = ?';
+    params.push(deps.clientId);
+  }
   const { rows } = await q.query(
     `SELECT c.id AS contact_id, c.client_id, c.wa_id, c.source, c.profile_name, cl.name AS restaurant_name
      FROM whatsapp_contacts c
@@ -119,8 +128,8 @@ export async function recoverPendingAiReplies(deps = {}) {
      JOIN LATERAL (
        SELECT direction, sent_at FROM whatsapp_messages m WHERE m.contact_id = c.id ORDER BY m.sent_at DESC, m.id DESC LIMIT 1
      ) last ON true
-     WHERE cl.reservations_enabled = true AND last.direction = 'inbound' AND last.sent_at > ?`,
-    [new Date(now.getTime() - RECOVER_WINDOW_MS)]
+     WHERE cl.reservations_enabled = true AND last.direction = 'inbound' AND last.sent_at > ?${clientFilter}`,
+    params
   );
   const settingsByClient = new Map();
   let count = 0;
@@ -137,6 +146,22 @@ export async function recoverPendingAiReplies(deps = {}) {
   }
   return count;
 }
+
+// Pedido 'ai_recover' (tabela baileys_relay), atendido pelo processo dono do WhatsApp: a IA
+// responde, num cliente só, quem ficou sem resposta nas últimas N horas (1 a 96). Serve pra
+// depois de uma queda longa do WhatsApp, que a subida do servidor (10 min) não cobre. Só vale pra
+// quem a IA atende (ligada, não pausada, só anúncio etc.): a regra é a de recoverPendingAiReplies.
+export async function aiRecoverRelayHandler(clientId, payload = {}, deps = {}) {
+  const hours = payload.hours;
+  if (typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > 96) {
+    const error = new Error('Informe as horas como número inteiro de 1 a 96.');
+    error.userFacing = true;
+    throw error;
+  }
+  const count = await (deps.recover || recoverPendingAiReplies)({ clientId: Number(clientId), windowMs: hours * 3600e3 });
+  return { count };
+}
+registerRelayHandler('ai_recover', (clientId, payload) => aiRecoverRelayHandler(clientId, payload));
 
 // Uma rodada: lê a conversa, fala com o Gemini (com ferramentas) e envia UMA resposta.
 export async function runAiTurn(args, deps = {}) {

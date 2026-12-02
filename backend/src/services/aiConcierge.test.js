@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  handleInboundForAi, runAiTurn, recoverPendingAiReplies, RECOVER_WINDOW_MS, DEBOUNCE_MS, MAX_TOOL_ROUNDS, MAX_REPLIES_PER_HOUR
+  handleInboundForAi, runAiTurn, recoverPendingAiReplies, aiRecoverRelayHandler, RECOVER_WINDOW_MS, DEBOUNCE_MS, MAX_TOOL_ROUNDS, MAX_REPLIES_PER_HOUR
 } from './aiConcierge.js';
 import { GeminiError } from './geminiClient.js';
 import { DEFAULT_AI_SETTINGS } from './aiConfig.js';
@@ -388,4 +388,45 @@ test('recuperar: com só anúncio, contato orgânico não é enfileirado', async
   });
   assert.equal(await recoverPendingAiReplies(deps), 1);
   assert.deepEqual(enqueued.map((a) => a.contactId), [1]);
+});
+
+test('recuperar: com cliente e janela informados, olha só aquele cliente e aquele período', async () => {
+  const on = { ...SETTINGS, ai: { ...SETTINGS.ai, enabled: true, only_ad_leads: false, test_phones: [] } };
+  const { deps, queries, enqueued } = recoverSetup({ rows: rowsFor([1, 9, '5562981112222', 'ad']), settingsByClient: { 9: on } });
+
+  await recoverPendingAiReplies({ ...deps, clientId: 9, windowMs: 60 * 3600e3 });
+
+  assert.match(queries[0].sql, /c\.client_id = \?/);
+  assert.deepEqual(queries[0].params, [new Date(NOW.getTime() - 60 * 3600e3), 9]);
+  assert.equal(enqueued.length, 1);
+});
+
+test('recuperar: sem cliente informado a consulta não filtra por cliente (comportamento de sempre)', async () => {
+  const { deps, queries } = recoverSetup({ rows: [], settingsByClient: {} });
+
+  await recoverPendingAiReplies(deps);
+
+  assert.doesNotMatch(queries[0].sql, /c\.client_id = \?/);
+});
+
+test('pedido ai_recover: usa o cliente do pedido e converte horas em janela', async () => {
+  const calls = [];
+  const recover = async (args) => { calls.push(args); return 11; };
+
+  const result = await aiRecoverRelayHandler('9', { hours: 60 }, { recover });
+
+  assert.deepEqual(result, { count: 11 });
+  assert.deepEqual(calls, [{ clientId: 9, windowMs: 60 * 3600e3 }]);
+});
+
+test('pedido ai_recover: recusa horas fora de 1 a 96 ou que não são número', async () => {
+  const recover = async () => { throw new Error('não deveria chamar'); };
+  for (const hours of [0, -5, 97, 1000, 'abc', undefined, null, 2.5]) {
+    await assert.rejects(aiRecoverRelayHandler('9', { hours }, { recover }), /horas/i, `hours=${hours}`);
+  }
+});
+
+test('o pedido ai_recover fica registrado pro processo dono do WhatsApp atender', async () => {
+  const { getExtraRelayHandlers } = await import('./relayRegistry.js');
+  assert.equal(typeof getExtraRelayHandlers().ai_recover, 'function');
 });

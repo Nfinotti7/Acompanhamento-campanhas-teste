@@ -26,6 +26,7 @@ import { markEventLead } from './eventLeads.js';
 import { normalizePhone, phoneVariants } from './waitlistText.js';
 import { INSTANCE_ID } from './instance.js';
 import { createWaVersionProvider } from './waVersion.js';
+import { getExtraRelayHandlers } from './relayRegistry.js';
 import { loadMedia } from './mediaStore.js';
 import { requestFromOwner, processRelayQueue, publishStatus, readPublishedStatus, purgeRelayTables } from './processRelay.js';
 
@@ -570,7 +571,8 @@ function startRelayWorker() {
     if (running || !isOwner()) return;
     running = true;
     try {
-      await processRelayQueue(relayHandlers);
+      // Os tipos de fábrica vencem os extras (ver relayRegistry.js).
+      await processRelayQueue({ ...getExtraRelayHandlers(), ...relayHandlers });
       if (++ticks % RELAY_PURGE_EVERY === 0) await purgeRelayTables();
     } catch (error) {
       console.error('Erro ao atender pedidos de outro processo:', error.message);
