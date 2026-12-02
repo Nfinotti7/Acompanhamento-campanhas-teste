@@ -1486,3 +1486,20 @@ O usuário pediu opinião sobre um relatório externo de melhorias, antes de man
 **IA só no Malibu (dito pelo usuário e conferido no banco, leitura):** só o cliente 9 tem `ai.enabled=true`, sem pausa, `only_ad_leads=true`, 0 números de teste e 1 liberado. Os demais não têm configuração de IA (a Demonstração tem reservas ligadas, mas IA nula). `recoverPendingAiReplies` só olha as últimas 10 min e só clientes com IA ativa.
 
 **Pedido do usuário: a IA responder quem chegou ontem e hoje.** Em andamento: a conferência mostrou que logo após reconectar ainda não tinha entrado nenhuma mensagem acumulada. Ver o resultado no próximo Registro.
+
+### 2026-12-02 (noite, continuação) — IA respondeu as conversas pendentes do Malibu (no ar)
+
+**Backlog:** depois de reconectar, o WhatsApp sincronizou o **histórico** do Malibu (40 mensagens recebidas gravadas, com datas desde 26/11), mas como histórico (`messaging-history.set`), então a IA não respondeu nada sozinha. A recuperação da subida só olha 10 min.
+
+**Pendentes (leitura):** 18 conversas do Malibu com a última mensagem do cliente desde 01/12 00:00 (BRT): **11 de anúncio** e **7 não de anúncio**. A IA do Malibu tem `only_ad_leads=true`, então as 7 ficam **fora do escopo da IA e com a equipe** (não mudei a regra). Nenhuma estava com o robô pausado na conversa.
+
+**Feito (TDD, backend 795/795; deploy 18:45, push `bee070c..4e55ebc`):**
+- `recoverPendingAiReplies` aceita `clientId` e `windowMs` (sem argumentos faz o de sempre: 10 min, todos os clientes).
+- `aiRecoverRelayHandler` + pedido **`ai_recover`** na tabela `baileys_relay`: atendido pelo processo dono do WhatsApp, 1 cliente, 1 a 96 horas, mesma regra de sempre. Registro em `services/relayRegistry.js` (um primeiro `registerRelayHandler` dentro do `baileysClient` quebrou 13 arquivos de teste por import circular e foi trocado por esse módulo sem imports).
+- **Como acionar de novo (sem endpoint, sem env):** inserir `INSERT INTO baileys_relay (client_id, kind, payload) VALUES ('9','ai_recover','{"hours":N}')`.
+
+**Executado a pedido ("pode fazer a IA responder as pendentes"):** pedido `138` (cliente 9, 42 h), às 18:46. Resultado `{"count":11}`. **11 mensagens enviadas a 11 contatos, 0 falhas, 11 `ai_replies` com status `answered`, 0 leads de anúncio ainda sem resposta.** O conteúdo das respostas não foi lido (dado pessoal); o usuário confere no Balcão.
+
+**Pra equipe:** as **7 conversas não de anúncio** do Malibu continuam sem resposta e precisam de atendimento humano.
+
+**Ainda fora do commit/deploy:** `readyGate` (espera do banco no início, `server.js`), script de senha do admin, `migrate-db.mjs`. O diário tem 2 commits locais sem push.
