@@ -25,6 +25,7 @@ import { resolveAd } from './metaAdResolver.js';
 import { markEventLead } from './eventLeads.js';
 import { normalizePhone, phoneVariants } from './waitlistText.js';
 import { INSTANCE_ID } from './instance.js';
+import { createWaVersionProvider } from './waVersion.js';
 import { loadMedia } from './mediaStore.js';
 import { requestFromOwner, processRelayQueue, publishStatus, readPublishedStatus, purgeRelayTables } from './processRelay.js';
 
@@ -112,6 +113,11 @@ function removeSessionFiles(clientId) {
 
 // clientId -> { sock, status: 'connecting'|'qr'|'connected'|'disconnected', qrDataUrl, connectingSince }
 const connections = new Map();
+
+// Versão do WhatsApp Web buscada ao conectar (ver waVersion.js).
+const waVersions = createWaVersionProvider({
+  fetchLatest: async () => (await import('@whiskeysockets/baileys')).fetchLatestWaWebVersion()
+});
 
 // ---- Um processo dono da sessão por vez ----
 // A sessão fica na home (compartilhada entre deploys). Se o Hostinger deixa o processo
@@ -267,9 +273,12 @@ async function doConnect(clientId, state, deps) {
   const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, downloadMediaMessage } = deps.baileys || await import('@whiskeysockets/baileys');
 
   const { state: authState, saveCreds } = await useMultiFileAuthState(path.join(SESSIONS_DIR, String(clientId)));
+  // Versão do WhatsApp Web (ver waVersion.js). Nos testes (deps.baileys) não vai à rede.
+  const version = deps.getWaVersion ? await deps.getWaVersion() : (deps.baileys ? undefined : await waVersions.get());
   const sock = makeWASocket({
     auth: authState,
     printQRInTerminal: false,
+    ...(version ? { version } : {}),
     // Histórico do celular ao conectar por QR (ver historyImport.js): o padrão do Baileys
     // descarta o lote FULL; aqui aceita todos. NÃO trocar o browser pra Browsers.macOS('Desktop'):
     // em 24/11/2026 todo pareamento novo caiu na hora com 428 (Connection Terminated).
@@ -312,6 +321,8 @@ async function doConnect(clientId, state, deps) {
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       console.error(`Baileys close [client ${clientId}] statusCode=${statusCode} loggedOut=${loggedOut} message=${lastDisconnect?.error?.message}`);
       state.lastDisconnectReason = { statusCode, message: lastDisconnect?.error?.message, at: new Date().toISOString() };
+      // 405 = o WhatsApp recusou a versão informada: na reconexão busca a versão de novo.
+      if (statusCode === 405) waVersions.invalidate();
       state.sock = null;
       state.status = 'disconnected';
       state.connectingSince = null;

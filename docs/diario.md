@@ -22,6 +22,8 @@
 
 ## Estado atual
 
+**02/12, WHATSAPPS FORA DO AR (6 de 6) — correção commitada, AGUARDANDO DEPLOY.** Causa provada: o WhatsApp recusa a versão embutida no Baileys 7.0.0-rc14 com 405 "Connection Failure" e os 6 ficam em loop de reconexão. Última mensagem gravada: madrugada de 01/12. A correção busca a versão atual do WhatsApp Web ao conectar (`services/waVersion.js`). Reiniciar o app NÃO resolve. Ver o último Registro.
+
 **02/12, "Servidor iniciando" frequente: correção pronta, NÃO enviada.** O servidor passa a segurar o pedido até o banco ficar pronto (até 45 s) e as respostas trazem `X-Process`/`X-Process-Uptime`. Causa provável: processo que reinicia ou acorda do zero e leva ~35 s pra iniciar; ainda sem prova (faltam os logs do hPanel). Ver o último Registro. **Também sem commit:** script `backend/scripts/reset-admin-password.mjs` (senha do admin, 30/11).
 
 **No ar desde 30/11 ~14:26 (push `c1e50e7..a3472f0`):** Balcão e Na Mesa tentam carregar a lista de restaurantes de novo por cerca de um minuto e depois mostram "Tentar novamente". **Falta conferir se os WhatsApps seguem conectados depois desse deploy.** Ver o último Registro.
@@ -1457,3 +1459,24 @@ O usuário pediu opinião sobre um relatório externo de melhorias, antes de man
 **Não feito (opções):** pular o `initDb` quando o schema já está atual (corta o início de ~35 s pra poucos segundos, mas mexe no `db.js`); `unhandledRejection` só com log; pinger externo (UptimeRobot) pra o app não dormir, se a causa for ociosidade.
 
 **Também desta sessão (30/11):** `backend/scripts/reset-admin-password.mjs` + `services/adminPasswordReset.js` (3 testes). O usuário rodaria no terminal dele; o resultado não foi informado.
+
+### 2026-12-02 (noite) — WhatsApps fora do ar: erro 405 "Connection Failure" (correção commitada, não enviada)
+
+**Relato:** o Balcão mostra "Não conectou." com "Gerar novo QR" e fica carregando; sem conversas novas. O usuário autorizou a consulta de leitura ao banco.
+
+**O que a consulta mostrou (`baileys_status`, só leitura):** os 6 clientes (5, 7, 8, 9, 13, 27) em `disconnected`/`connecting`, todos no mesmo processo, todos com a última queda **`statusCode 405 "Connection Failure"`**, renovada a cada poucos segundos (loop de reconexão). Última mensagem gravada por cliente: madrugada de 01/12 (os horários da consulta podem estar deslocados em 3 h porque `created_at` é UTC sem fuso).
+
+**Palpite anterior ERRADO:** em 02/12 eu suspeitei do deploy de 30/11 (standby). Não foi: as mensagens continuaram entrando depois do deploy, e o status não é `standby`.
+
+**Causa (provada):** `makeWASocket` não recebia `version`, então o Baileys usa a embutida, `[2,3000,1043857760]`. Teste sem conta (credenciais novas em memória, nenhuma sessão tocada): a embutida é **recusada com 405**; a atual `[2,3000,1056978504]` (de `fetchLatestWaWebVersion()`) é **aceita e devolve o QR**. O 405 não é problema de sessão: os arquivos da sessão não foram apagados (só logout apaga), então a reconexão com a versão certa **não deve pedir QR** (não verificado em produção). Reiniciar o app não resolve.
+
+**Correção (TDD, backend 790 testes):**
+- `services/waVersion.js`: busca a versão atual ao conectar, guarda por 6 h, tempo limite de 8 s, e cai numa versão de reserva (`FALLBACK_WA_VERSION`, a aceita em 02/12) se a busca falhar. Nunca volta à embutida.
+- `baileysClient.js`: passa `version` ao `makeWASocket`; num 405 invalida a versão guardada, e a próxima reconexão busca de novo.
+- Teste de ligação: o `connectClient` entrega a versão ao socket.
+
+**Não verificado:** conexão real com as sessões de produção (só testei o aceite da versão com uma conexão sem conta). O Baileys 7.0.0 estável saiu (`npm view`: latest 7.0.0), e o projeto está no rc14. **Não atualizei**: é mudança maior, a avaliar depois.
+
+**Pra colocar no ar:** push dispara o deploy; sem restart manual. Depois conferir Balcão → WhatsApp de cada casa, mandar mensagem de teste, e ver se chega o acúmulo de mensagens desde 01/12 (se vier, o robô de reservas do Malibu pode responder conversas antigas: avaliar pausar antes).
+
+**Fora do commit (ainda na árvore):** `readyGate` (espera do banco no início) em `server.js` e o script de senha do admin.

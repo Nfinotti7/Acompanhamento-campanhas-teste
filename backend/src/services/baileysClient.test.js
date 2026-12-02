@@ -588,3 +588,29 @@ test('buildMediaContent monta foto, vídeo, áudio (sem legenda) e documento', (
   assert.deepEqual(buildMediaContent({ mediaType: 'audio', mimeType: 'audio/ogg' }, data, 'Oi'), { audio: data, mimetype: 'audio/ogg' });
   assert.deepEqual(buildMediaContent({ mediaType: 'document', mimeType: 'image/webp' }, data, ''), { document: data, mimetype: 'image/webp', fileName: 'arquivo' });
 });
+
+test('connectClient entrega ao socket a versão do WhatsApp Web buscada (o WhatsApp recusa a embutida com 405)', async () => {
+  let optionsSeen = null;
+  const fakeBaileys = {
+    default: (options) => { optionsSeen = options; return { ev: { on: () => {} } }; },
+    useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => {} }),
+    DisconnectReason: { loggedOut: 401 }
+  };
+
+  await connectClient('test-version-client-1', { baileys: fakeBaileys, getWaVersion: async () => [2, 3000, 2000000000] });
+
+  assert.deepEqual(optionsSeen.version, [2, 3000, 2000000000]);
+});
+
+test('connectClient sem versão informada deixa o padrão do Baileys (não manda version)', async () => {
+  let optionsSeen = null;
+  const fakeBaileys = {
+    default: (options) => { optionsSeen = options; return { ev: { on: () => {} } }; },
+    useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => {} }),
+    DisconnectReason: { loggedOut: 401 }
+  };
+
+  await connectClient('test-version-client-2', { baileys: fakeBaileys });
+
+  assert.ok(!('version' in optionsSeen));
+});
