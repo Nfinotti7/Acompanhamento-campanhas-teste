@@ -1503,3 +1503,9 @@ O usuário pediu opinião sobre um relatório externo de melhorias, antes de man
 **Pra equipe:** as **7 conversas não de anúncio** do Malibu continuam sem resposta e precisam de atendimento humano.
 
 **Ainda fora do commit/deploy:** `readyGate` (espera do banco no início, `server.js`), script de senha do admin, `migrate-db.mjs`. O diário tem 2 commits locais sem push.
+
+### 2026-12-03 — Log do hPanel analisado; dois ajustes commitados (`6d704cd`, NÃO enviados)
+- **Demonstração (cliente 27)**: log cheio de `408 QR refs attempts ended` a cada ~5 s. É um QR que ninguém escaneou, reconectando em laço. Agora, nesse caso específico, não reconecta sozinho; abrir a tela de conexão (`ensureConnection`) ou "Gerar novo QR" reconecta. 408 de outro tipo (rede) continua reconectando.
+- **Push 401/403**: inscrições recusadas pelo serviço de push (WNS no PC da Giulí, FCM num aparelho do Malibu) ficavam eternamente no banco. Nova coluna `push_subscriptions.fail_count` (aditiva, criada no `initDb`); 3 recusas 401/403 seguidas apagam a inscrição, um envio bem-sucedido zera. 5xx/rede não contam. Depois de apagada, o aparelho precisa reativar as notificações no app. Causa raiz das recusas não provada (suspeita: inscrição criada com chave VAPID anterior).
+- hPanel está com o armazenamento de logs cheio ("limite máximo de logs"): clicar em "Limpar logs".
+- Pendente: deploy (precisa de "pode subir"); `readyGate` (Servidor iniciando) segue não commitado; Malibu: pedido de "disconnect" NÃO executado (ver conversa).
