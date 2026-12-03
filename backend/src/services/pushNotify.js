@@ -46,12 +46,14 @@ export async function removeSubscription({ endpoint, app }, dbImpl = db) {
 // Manda pra todos os aparelhos inscritos daquele restaurante naquele app. Inscrição que
 // o serviço de push diz que não existe mais (404/410: app desinstalado, permissão tirada)
 // é apagada.
+const MAX_AUTH_FAILURES = 3;
+
 export async function pushToApp(clientId, app, payload, deps = {}) {
   const dbImpl = deps.db || db;
   const send = deps.send || ((sub, body) => webpush.sendNotification(sub, body, { TTL: 3600, urgency: 'high' }));
   if (!deps.send) await getVapidKeys(dbImpl);
   const { rows } = await dbImpl.query(
-    `SELECT id, endpoint, keys FROM push_subscriptions WHERE client_id = ? AND app = ?`,
+    `SELECT id, endpoint, keys, fail_count FROM push_subscriptions WHERE client_id = ? AND app = ?`,
     [clientId, app]
   );
   const body = JSON.stringify({ url: APP_URL[app], ...payload });
@@ -60,9 +62,23 @@ export async function pushToApp(clientId, app, payload, deps = {}) {
     try {
       await send({ endpoint: row.endpoint, keys: row.keys }, body);
       delivered++;
+      if (row.fail_count) await dbImpl.query(`UPDATE push_subscriptions SET fail_count = 0 WHERE id = ?`, [row.id]);
     } catch (error) {
       if (error.statusCode === 404 || error.statusCode === 410) {
         await dbImpl.query(`DELETE FROM push_subscriptions WHERE id = ?`, [row.id]);
+      } else if (error.statusCode === 401 || error.statusCode === 403) {
+        // O serviço de push recusa a inscrição (ex.: criada com outra chave VAPID). Uma
+        // recusa isolada pode ser passageira; repetida, a inscrição nunca mais funciona.
+        const { rows: counted } = await dbImpl.query(
+          `UPDATE push_subscriptions SET fail_count = fail_count + 1 WHERE id = ? RETURNING fail_count`,
+          [row.id]
+        );
+        if (Number(counted[0]?.fail_count) >= MAX_AUTH_FAILURES) {
+          await dbImpl.query(`DELETE FROM push_subscriptions WHERE id = ?`, [row.id]);
+          console.error(`Push [client ${clientId}, ${app}]: inscrição apagada após ${MAX_AUTH_FAILURES} recusas (${error.statusCode})`);
+        } else {
+          console.error(`Push [client ${clientId}, ${app}]: falha ao enviar (${error.statusCode})`);
+        }
       } else {
         console.error(`Push [client ${clientId}, ${app}]: falha ao enviar (${error.statusCode || error.message})`);
       }

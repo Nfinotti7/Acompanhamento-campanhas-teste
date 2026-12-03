@@ -42,3 +42,51 @@ test('pushToApp manda pra todos os aparelhos do restaurante e apaga inscrição 
   const deleted = queries.find((q) => q.sql.startsWith('DELETE'));
   assert.deepEqual(deleted.params, [2]);
 });
+
+function failingDb(rows) {
+  const queries = [];
+  return {
+    queries,
+    query: async (sql, params) => {
+      queries.push({ sql, params });
+      if (sql.includes('SELECT id, endpoint')) return { rows };
+      if (sql.includes('RETURNING fail_count')) return { rows: [{ fail_count: failingDb.nextCount }] };
+      return { rows: [] };
+    }
+  };
+}
+
+test('inscrição que falha com 401/403 repetidas vezes (chave não confere) é apagada', async () => {
+  const db = failingDb([{ id: 5, endpoint: 'https://push/x', keys: {} }]);
+  const send = async () => { const e = new Error('unauthorized'); e.statusCode = 403; throw e; };
+
+  failingDb.nextCount = 2; // ainda abaixo do limite: só conta
+  await pushToApp(9, 'caixa', { title: 'a' }, { db, send });
+  assert.equal(db.queries.some((q) => q.sql.startsWith('DELETE')), false);
+
+  failingDb.nextCount = 3; // chegou no limite: apaga
+  await pushToApp(9, 'caixa', { title: 'a' }, { db, send });
+  const deleted = db.queries.find((q) => q.sql.startsWith('DELETE'));
+  assert.deepEqual(deleted.params, [5]);
+});
+
+test('401 também conta, e um envio que dá certo zera a contagem', async () => {
+  const db = failingDb([{ id: 6, endpoint: 'https://push/y', keys: {}, fail_count: 1 }]);
+  const e401 = async () => { const e = new Error('x'); e.statusCode = 401; throw e; };
+  failingDb.nextCount = 1;
+  await pushToApp(9, 'caixa', {}, { db, send: e401 });
+  assert.ok(db.queries.some((q) => q.sql.includes('fail_count = fail_count + 1')));
+
+  db.queries.length = 0;
+  await pushToApp(9, 'caixa', {}, { db, send: async () => {} });
+  const reset = db.queries.find((q) => q.sql.includes('fail_count = 0'));
+  assert.deepEqual(reset.params, [6]);
+});
+
+test('erro de rede/5xx não conta como inscrição inválida', async () => {
+  const db = failingDb([{ id: 7, endpoint: 'https://push/z', keys: {} }]);
+  const send = async () => { const e = new Error('boom'); e.statusCode = 503; throw e; };
+  await pushToApp(9, 'caixa', {}, { db, send });
+  assert.equal(db.queries.some((q) => q.sql.includes('fail_count = fail_count + 1')), false);
+  assert.equal(db.queries.some((q) => q.sql.startsWith('DELETE')), false);
+});

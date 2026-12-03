@@ -614,3 +614,33 @@ test('connectClient sem versão informada deixa o padrão do Baileys (não manda
 
   assert.ok(!('version' in optionsSeen));
 });
+
+test('QR expirou sem ninguém parear (408 "QR refs attempts ended"): não fica reconectando sozinho', async () => {
+  let connectionUpdateHandler = null;
+  const fakeBaileys = {
+    default: () => ({ ev: { on: (event, handler) => { if (event === 'connection.update') connectionUpdateHandler = handler; } } }),
+    useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => {} }),
+    DisconnectReason: { loggedOut: 401 }
+  };
+  const scheduled = [];
+  await connectClient('test-qr-ended-1', { baileys: fakeBaileys, setTimeout: (fn, ms) => scheduled.push({ fn, ms }) });
+
+  await connectionUpdateHandler({ connection: 'close', lastDisconnect: { error: { output: { statusCode: 408 }, message: 'QR refs attempts ended' } } });
+
+  // Abrir a tela de conexão (ensureConnection) ou "Gerar novo QR" reconecta; sozinho só gera ruído.
+  assert.equal(scheduled.length, 0);
+  assert.equal(getConnectionState('test-qr-ended-1').status, 'disconnected');
+});
+
+test('408 de outro tipo (rede/timeout, sem ser QR esgotado) continua reconectando', async () => {
+  let connectionUpdateHandler = null;
+  const fakeBaileys = {
+    default: () => ({ ev: { on: (event, handler) => { if (event === 'connection.update') connectionUpdateHandler = handler; } } }),
+    useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => {} }),
+    DisconnectReason: { loggedOut: 401 }
+  };
+  const scheduled = [];
+  await connectClient('test-408-other-1', { baileys: fakeBaileys, setTimeout: (fn, ms) => scheduled.push({ fn, ms }) });
+  await connectionUpdateHandler({ connection: 'close', lastDisconnect: { error: { output: { statusCode: 408 }, message: 'Connection Lost' } } });
+  assert.equal(scheduled.length, 1);
+});

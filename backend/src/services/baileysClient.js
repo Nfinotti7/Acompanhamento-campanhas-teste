@@ -338,10 +338,18 @@ async function doConnect(clientId, state, deps) {
           (deps.removeSession || removeSessionFiles)(clientId);
           state.qrDataUrl = null;
         }
-        // Reconecta só depois de um atraso (ver RECONNECT_DELAY_MS) pra não disparar o
-        // conflito 440 reconectando rápido demais.
-        const wait = deps.setTimeout || setTimeout;
-        wait(() => connectClient(clientId, deps), RECONNECT_DELAY_MS);
+        // QR que ninguém escaneou (408 "QR refs attempts ended"): reconectar sozinho só
+        // gera outro QR que ninguém vê, em laço (ruído no log, sem utilidade). Quem abre a
+        // tela de conexão (ensureConnection) ou pede "Gerar novo QR" reconecta na hora.
+        const qrExpired = statusCode === 408 && /QR refs attempts ended/i.test(lastDisconnect?.error?.message || '');
+        if (qrExpired) {
+          console.error(`Baileys [client ${clientId}]: QR expirou sem ser escaneado; aguarda alguém abrir a tela de conexão.`);
+        } else {
+          // Reconecta só depois de um atraso (ver RECONNECT_DELAY_MS) pra não disparar o
+          // conflito 440 reconectando rápido demais.
+          const wait = deps.setTimeout || setTimeout;
+          wait(() => connectClient(clientId, deps), RECONNECT_DELAY_MS);
+        }
       }
     }
   });

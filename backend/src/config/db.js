@@ -658,6 +658,7 @@ export async function initDb() {
       UNIQUE (endpoint, app)
     )
   `);
+  await query(`ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS fail_count INTEGER NOT NULL DEFAULT 0`);
   await query(`
     CREATE TABLE IF NOT EXISTS sse_relay (
       id BIGSERIAL PRIMARY KEY,
