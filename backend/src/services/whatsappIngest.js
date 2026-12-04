@@ -10,7 +10,7 @@ import { handleInboundForFollowup } from './followupBot.js';
 import { handleInboundForLoyalty } from './loyalty.js';
 import { handleInboundForAfterHours } from './afterHoursBot.js';
 import { handleInboundForAi } from './aiConcierge.js';
-import { isAiActiveFor } from './aiConfig.js';
+import { isAiActiveFor, isBotAllowedFor } from './aiConfig.js';
 import { loadReservationSettings } from './reservationStore.js';
 import { notifyInboundMessage } from './pushNotify.js';
 import { saveMedia } from './mediaStore.js';
@@ -248,10 +248,12 @@ export async function ingestWhatsAppEvent(clientId, event, deps = {}) {
         // Só atende lead de anúncio (padrão): a origem vem do contato já gravado, que o bloco
         // acima atualiza pra 'ad' nos números só de anúncio.
         let source = null;
-        if (settings.ai?.only_ad_leads) {
+        if (settings.ai?.only_ad_leads || settings.bot_only_ad_leads) {
           const { rows } = await dbImpl.query('SELECT source FROM whatsapp_contacts WHERE id = ?', [contactId]);
           source = rows[0]?.source ?? null;
         }
+        // Cliente que deixa o orgânico só com a equipe: nenhum robô fala com quem não veio de anúncio.
+        if (!isBotAllowedFor(settings, event.waId, source)) return;
         aiOn = isAiActiveFor(settings, event.waId, source);
       } catch (error) {
         console.error('Atendente IA: erro ao ler a configuração:', error.message);

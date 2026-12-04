@@ -439,12 +439,12 @@ test('respostas automáticas só rodam quando o robô de reserva não tratou a m
 });
 
 // --- Atendente com IA na cadeia de robôs ---
-function aiChainDb(ai, source = 'ad') {
+function aiChainDb(ai, source = 'ad', topConfig = {}) {
   return {
     query: async (sql) => {
       if (/SELECT source FROM whatsapp_contacts/.test(sql)) return { rows: [{ source }] };
       if (/FROM clients WHERE id/.test(sql)) return { rows: [{ name: 'Malibu', dashboard_enabled: true, reservations_enabled: true }] };
-      if (/FROM reservation_settings/.test(sql)) return { rows: [{ config: { ai } }] };
+      if (/FROM reservation_settings/.test(sql)) return { rows: [{ config: { ...topConfig, ai } }] };
       if (/INSERT INTO whatsapp_contacts/.test(sql)) return { rows: [{ id: 7, inserted: false }] };
       if (/RETURNING id/.test(sql)) return { rows: [{ id: 1 }] };
       return { rows: [] };
@@ -452,10 +452,10 @@ function aiChainDb(ai, source = 'ad') {
   };
 }
 
-function aiChain(ai, overrides = {}, source = 'ad') {
+function aiChain(ai, overrides = {}, source = 'ad', topConfig = {}) {
   const seen = { reservation: [], followup: [], loyalty: [], info: [], afterHours: [], ai: [] };
   const deps = {
-    db: aiChainDb(ai, source), broadcast: () => {}, notifyInbound: () => {},
+    db: aiChainDb(ai, source, topConfig), broadcast: () => {}, notifyInbound: () => {},
     onReservation: async (a) => { seen.reservation.push(a); return 'ignored'; },
     onFollowup: async (a) => { seen.followup.push(a); return 'ignored'; },
     onLoyalty: async (a) => { seen.loyalty.push(a); return 'ignored'; },
@@ -621,4 +621,45 @@ test('mensagem recebida nova passa pela marcação de evento; enviada pela casa 
   assert.equal(seen[0].clientId, 8);
   assert.equal(seen[0].body, 'evento da empresa');
   assert.equal(seen[0].at, '2026-10-12T12:00:00.000Z');
+});
+
+test('robôs só pra anúncio: contato orgânico não recebe resposta de nenhum robô', async () => {
+  const { seen, deps } = aiChain({ enabled: true, test_phones: [] }, {}, 'organic', { bot_only_ad_leads: true });
+  await ingestWhatsAppEvent(9, baseEvent({ body: 'Quero reservar' }), deps);
+  await settle();
+  for (const key of Object.keys(seen)) assert.equal(seen[key].length, 0, key);
+});
+
+test('robôs só pra anúncio: IA desligada, orgânico também fica sem robô', async () => {
+  const { seen, deps } = aiChain({ enabled: false }, {}, 'organic', { bot_only_ad_leads: true });
+  await ingestWhatsAppEvent(9, baseEvent({ body: 'Quero ver o cardápio' }), deps);
+  await settle();
+  assert.equal(seen.reservation.length, 0);
+  assert.equal(seen.info.length, 0);
+});
+
+test('robôs só pra anúncio: lead de anúncio segue normal', async () => {
+  const { seen, deps } = aiChain({ enabled: false }, {}, 'ad', { bot_only_ad_leads: true });
+  await ingestWhatsAppEvent(9, baseEvent({ body: 'Quero reservar' }), deps);
+  await settle();
+  assert.equal(seen.reservation.length, 1);
+});
+
+test('robôs só pra anúncio: número liberado (extra_phones) continua atendido mesmo orgânico', async () => {
+  const { seen, deps } = aiChain({ enabled: true, extra_phones: ['5562981479128'] }, {}, 'organic', { bot_only_ad_leads: true });
+  await ingestWhatsAppEvent(9, baseEvent({ waId: '5562981479128', body: 'Oi' }), deps);
+  await settle();
+  assert.equal(seen.ai.length, 1);
+});
+
+test('robôs só pra anúncio: erro ao ler a origem não derruba o atendimento (cai nos robôs)', async () => {
+  const { seen, deps } = aiChain({ enabled: false }, {}, 'organic', { bot_only_ad_leads: true });
+  const original = deps.db.query;
+  deps.db.query = async (sql, p) => {
+    if (/SELECT source FROM whatsapp_contacts/.test(sql)) throw new Error('banco fora');
+    return original(sql, p);
+  };
+  await ingestWhatsAppEvent(9, baseEvent({ body: 'Oi' }), deps);
+  await settle();
+  assert.equal(seen.reservation.length, 1);
 });

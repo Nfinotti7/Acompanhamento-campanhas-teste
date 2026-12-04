@@ -16,6 +16,10 @@ export const DEFAULT_RESERVATION_SETTINGS = {
   max_party: null,
   ad_fallback: false,
   bot_enabled: true,
+  // Com true, nenhum robô (reservas, respostas automáticas, fora do horário, fidelidade) nem a IA
+  // responde contato que não veio de anúncio: quem atende é a equipe. Números liberados
+  // (ai.extra_phones / ai.test_phones) continuam atendidos.
+  bot_only_ad_leads: false,
   messages: {}
 };
 

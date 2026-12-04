@@ -56,6 +56,14 @@ const inPhoneList = (keys, waId) => {
   return Boolean(wa) && keys.some((p) => wa === p || wa.endsWith(p) || p.endsWith(wa));
 };
 
+// Os robôs em geral (não só a IA) podem falar com esse contato? Só filtra quando
+// bot_only_ad_leads está ligado: aí só lead de anúncio e números liberados são atendidos.
+export function isBotAllowedFor(settings, waId, source) {
+  if (!settings?.bot_only_ad_leads || source === 'ad') return true;
+  const ai = settings.ai || {};
+  return inPhoneList(phoneKeys(ai.extra_phones), waId) || inPhoneList(phoneKeys(ai.test_phones), waId);
+}
+
 export function isAiActiveFor(settings, waId, source) {
   const ai = settings?.ai;
   if (!ai?.enabled || ai.paused) return false;
