@@ -69,6 +69,53 @@ export async function matchTrackingClick(dbImpl, { clientId, contactId, body }) 
 // oficial da Cloud API (whatsappWebhookController.js) e pela conexão Baileys
 // (baileysClient.js) -- os dois so precisam descobrir o client_id de jeitos
 // diferentes antes de chamar isso.
+// Cadeia de robôs de uma mensagem recebida: cada robô só segue pro próximo quando devolve
+// 'ignored'; o primeiro que trata a mensagem encerra a cadeia. Erro num deles nunca derruba
+// os outros. Também usada na abertura da casa (closedBacklog.js) pra mensagem que chegou fechada.
+export async function runBotChain(dbImpl, deps, args) {
+  const { clientId, contactId } = args;
+  const reservas = ['Reservas', deps.onReservation || handleInboundForReservation];
+  const followup = ['Lembrete/avaliação', deps.onFollowup || handleInboundForFollowup];
+  const loyalty = ['Fidelidade', deps.onLoyalty || handleInboundForLoyalty];
+  const info = ['Respostas automáticas', deps.onInfo || handleInboundForInfo];
+  const afterHours = ['Fora do horário', deps.onAfterHours || handleInboundForAfterHours];
+  const botDeps = deps.db ? { db: dbImpl } : {};
+  const runChain = async (chain, chainArgs) => {
+    for (const [label, handler] of chain) {
+      let result;
+      try {
+        result = await handler(chainArgs, botDeps);
+      } catch (error) {
+        console.error(`${label}: erro no robô:`, error.message);
+        result = label === 'Reservas' ? 'error' : 'ignored';
+      }
+      if (result !== 'ignored') return;
+    }
+  };
+  // Atendente com IA (aiConcierge.js): quando ligada pra esse contato, assume o lugar de
+  // Reservas, Respostas automáticas e Fora do horário. Se ela falhar, esses três rodam.
+  let aiOn = false;
+  try {
+    const settings = await (deps.loadSettings || loadReservationSettings)(dbImpl, clientId);
+    // Só atende lead de anúncio (padrão): a origem vem do contato já gravado, que o bloco
+    // de whatsappIngest atualiza pra 'ad' nos números só de anúncio.
+    let source = null;
+    if (settings.ai?.only_ad_leads || settings.bot_only_ad_leads) {
+      const { rows } = await dbImpl.query('SELECT source FROM whatsapp_contacts WHERE id = ?', [contactId]);
+      source = rows[0]?.source ?? null;
+    }
+    // Cliente que deixa orgânico e/ou fora do horário só com a equipe: nenhum robô nem a IA responde.
+    if (!isBotAllowedFor(settings, args.waId, source, deps.now ? deps.now() : new Date())) return;
+    aiOn = isAiActiveFor(settings, args.waId, source);
+  } catch (error) {
+    console.error('Atendente IA: erro ao ler a configuração:', error.message);
+  }
+  if (!aiOn) return runChain([reservas, followup, loyalty, info, afterHours], args);
+  const ai = ['Atendente IA', deps.onAi || handleInboundForAi];
+  const onFailure = (failedArgs) => runChain([reservas, info, afterHours], failedArgs);
+  return runChain([followup, loyalty, ai], { ...args, onFailure });
+}
+
 export async function ingestWhatsAppEvent(clientId, event, deps = {}) {
   const dbImpl = deps.db || db;
   const broadcastFn = deps.broadcast || broadcast;
@@ -215,54 +262,12 @@ export async function ingestWhatsAppEvent(clientId, event, deps = {}) {
   // ele não tratar vai pras respostas automáticas (cardápio, localização...), que moram
   // na mesma configuração.
   if (event.direction === 'inbound' && isPhone && flags.reservations_enabled && messageRows.length > 0) {
-    // Cada robô só segue pro próximo quando devolve 'ignored'; o primeiro que trata a
-    // mensagem encerra a cadeia. Erro num deles nunca derruba os outros.
-    const reservas = ['Reservas', deps.onReservation || handleInboundForReservation];
-    const followup = ['Lembrete/avaliação', deps.onFollowup || handleInboundForFollowup];
-    const loyalty = ['Fidelidade', deps.onLoyalty || handleInboundForLoyalty];
-    const info = ['Respostas automáticas', deps.onInfo || handleInboundForInfo];
-    const afterHours = ['Fora do horário', deps.onAfterHours || handleInboundForAfterHours];
     const args = {
       clientId, contactId, waId: event.waId, profileName: event.profileName, body: event.body,
       fromAd: fromAd || presumedAd, isNewContact, restaurantName: flags.name || ''
     };
-    const botDeps = deps.db ? { db: dbImpl } : {};
-    const runChain = async (chain, chainArgs) => {
-      for (const [label, handler] of chain) {
-        let result;
-        try {
-          result = await handler(chainArgs, botDeps);
-        } catch (error) {
-          console.error(`${label}: erro no robô:`, error.message);
-          result = label === 'Reservas' ? 'error' : 'ignored';
-        }
-        if (result !== 'ignored') return;
-      }
-    };
-    (async () => {
-      // Atendente com IA (aiConcierge.js): quando ligada pra esse contato, assume o lugar de
-      // Reservas, Respostas automáticas e Fora do horário. Se ela falhar, esses três rodam.
-      let aiOn = false;
-      try {
-        const settings = await (deps.loadSettings || loadReservationSettings)(dbImpl, clientId);
-        // Só atende lead de anúncio (padrão): a origem vem do contato já gravado, que o bloco
-        // acima atualiza pra 'ad' nos números só de anúncio.
-        let source = null;
-        if (settings.ai?.only_ad_leads || settings.bot_only_ad_leads) {
-          const { rows } = await dbImpl.query('SELECT source FROM whatsapp_contacts WHERE id = ?', [contactId]);
-          source = rows[0]?.source ?? null;
-        }
-        // Cliente que deixa orgânico e/ou fora do horário só com a equipe: nenhum robô nem a IA responde.
-        if (!isBotAllowedFor(settings, event.waId, source, deps.now ? deps.now() : new Date())) return;
-        aiOn = isAiActiveFor(settings, event.waId, source);
-      } catch (error) {
-        console.error('Atendente IA: erro ao ler a configuração:', error.message);
-      }
-      if (!aiOn) return runChain([reservas, followup, loyalty, info, afterHours], args);
-      const ai = ['Atendente IA', deps.onAi || handleInboundForAi];
-      const onFailure = (failedArgs) => runChain([reservas, info, afterHours], failedArgs);
-      return runChain([followup, loyalty, ai], { ...args, onFailure });
-    })().catch((error) => console.error('Robôs do WhatsApp: erro:', error.message));
+    runBotChain(dbImpl, deps, args)
+      .catch((error) => console.error('Robôs do WhatsApp: erro:', error.message));
   }
 
   // Alguém da equipe respondeu direto pelo celular (Baileys entrega essa mensagem

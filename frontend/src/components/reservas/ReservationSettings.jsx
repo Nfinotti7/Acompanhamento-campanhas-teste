@@ -86,6 +86,9 @@ function toForm(s) {
     max_party: s.max_party ? String(s.max_party) : '',
     bot_enabled: s.bot_enabled !== false,
     ad_fallback: Boolean(s.ad_fallback),
+    bot_only_ad_leads: s.bot_only_ad_leads === true,
+    bot_limit_hours: Object.keys(s.bot_open_hours || {}).length > 0,
+    bot_open_hours: Object.fromEntries(WEEKDAYS.map(([k]) => [k, ((s.bot_open_hours || {})[k] || []).map((x) => ({ ...x }))])),
     messages: { ...(s.messages || {}) },
     info: { ...EMPTY_INFO, ...(s.info || {}), faq: (s.info?.faq || []).map((x) => ({ ...x })) },
     ai: {
@@ -126,6 +129,8 @@ function fromForm(f) {
     max_party: f.max_party ? Number(f.max_party) : null,
     bot_enabled: f.bot_enabled,
     ad_fallback: f.ad_fallback,
+    bot_only_ad_leads: f.bot_only_ad_leads,
+    bot_open_hours: f.bot_limit_hours ? f.bot_open_hours : {},
     messages,
     info: { ...f.info, faq: f.info.faq.filter((x) => x.keywords.trim() && x.answer.trim()) },
     ai: {
@@ -347,6 +352,48 @@ export default function ReservationSettings({ api, onBack }) {
               onChange={(e) => set({ info: { ...form.info, [key]: e.target.value } })} />
           </label>
         ))}
+      </div>
+
+      <div className="nm-card" style={section}>
+        <strong>Quando o robô e a IA respondem</strong>
+        <label style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <input type="checkbox" checked={form.bot_only_ad_leads} onChange={(e) => set({ bot_only_ad_leads: e.target.checked })} />
+          Só quem chegou por anúncio
+        </label>
+        <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+          Ligado: robôs e IA não respondem contato orgânico (esses ficam com a equipe). Números liberados e de teste da IA continuam sendo atendidos.
+        </span>
+        <label style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <input type="checkbox" checked={form.bot_limit_hours} onChange={(e) => set({ bot_limit_hours: e.target.checked })} />
+          Só responder com a casa aberta
+        </label>
+        <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+          Fora desses horários o robô e a IA ficam calados. Quem chamou por anúncio com a casa fechada é respondido assim que ela abre (a conferência roda a cada 5 minutos). Dia fechado nas exceções de reserva conta como fechado.
+        </span>
+        {form.bot_limit_hours && WEEKDAYS.map(([k, label]) => {
+          const setWindows = (windows) => set({ bot_open_hours: { ...form.bot_open_hours, [k]: windows } });
+          const windows = form.bot_open_hours[k] || [];
+          return (
+            <div key={k} style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: '8px', alignItems: 'start' }}>
+              <span style={{ fontWeight: 600, paddingTop: '12px' }}>{label}</span>
+              <div style={{ display: 'grid', gap: '6px' }}>
+                {windows.length === 0 && <span style={{ color: 'var(--text-muted)', paddingTop: '12px' }}>Fechado (sem robô)</span>}
+                {windows.map((w, i) => (
+                  <div key={i} style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <input className="nm-input" type="time" value={w.from} onChange={(e) => setWindows(windows.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))} style={{ width: 'auto' }} aria-label="Abre" />
+                    <span>até</span>
+                    <input className="nm-input" type="time" value={w.to} onChange={(e) => setWindows(windows.map((x, j) => (j === i ? { ...x, to: e.target.value } : x)))} style={{ width: 'auto' }} aria-label="Fecha" />
+                    <button type="button" className="nm-btn nm-btn-ghost" onClick={() => setWindows(windows.filter((_, j) => j !== i))} aria-label="Remover horário"><Trash2 size={16} /></button>
+                  </div>
+                ))}
+                <button type="button" className="nm-btn nm-btn-ghost" style={{ justifySelf: 'start', color: 'var(--accent-link)' }}
+                  onClick={() => setWindows([...windows, { from: '17:00', to: '23:30' }])}>
+                  <Plus size={14} /> Horário
+                </button>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       <div className="nm-card" style={section}>

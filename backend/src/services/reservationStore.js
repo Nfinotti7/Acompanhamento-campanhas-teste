@@ -92,6 +92,7 @@ function validateSettings(s) {
       throw new ReservationSettingsError('Respostas automáticas: cada texto pode ter até 2000 caracteres.');
     }
   }
+  validateBotHours(s);
   validateFollowup(s.followup);
   const aiError = validateAiSettings(s.ai);
   if (aiError) throw new ReservationSettingsError(aiError);
@@ -104,6 +105,21 @@ function validateFaq(faq) {
     if (typeof item?.keywords !== 'string' || typeof item?.answer !== 'string'
         || item.keywords.length > 200 || item.answer.length > 1500) {
       throw new ReservationSettingsError('Perguntas frequentes: palavras-chave até 200 e resposta até 1500 caracteres.');
+    }
+  }
+}
+
+// Robôs e IA só com a casa aberta / só anúncio (aiConfig.js: isOpenNow, isBotAllowedFor).
+function validateBotHours(s) {
+  if (typeof s.bot_only_ad_leads !== 'boolean') throw new ReservationSettingsError('Robôs: valor inválido em "só anúncio".');
+  const hours = s.bot_open_hours;
+  if (!hours || typeof hours !== 'object' || Array.isArray(hours)) throw new ReservationSettingsError('Horário dos robôs inválido.');
+  for (const [day, windows] of Object.entries(hours)) {
+    if (!/^[0-6]$/.test(day) || !Array.isArray(windows) || windows.length > 6) throw new ReservationSettingsError('Horário dos robôs inválido.');
+    for (const w of windows) {
+      if (!HHMM.test(w?.from || '') || !HHMM.test(w?.to || '') || w.from >= w.to) {
+        throw new ReservationSettingsError('Horário dos robôs: a casa precisa abrir antes de fechar (ex.: 17:00 até 23:30).');
+      }
     }
   }
 }
