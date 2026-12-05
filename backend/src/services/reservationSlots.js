@@ -20,6 +20,8 @@ export const DEFAULT_RESERVATION_SETTINGS = {
   // responde contato que não veio de anúncio: quem atende é a equipe. Números liberados
   // (ai.extra_phones / ai.test_phones) continuam atendidos.
   bot_only_ad_leads: false,
+  // Horário da casa aberta (ver isOpenNow em aiConfig.js). Vazio = robôs e IA respondem a qualquer hora.
+  bot_open_hours: {},
   messages: {}
 };
 

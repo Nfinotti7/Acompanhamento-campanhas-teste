@@ -252,8 +252,8 @@ export async function ingestWhatsAppEvent(clientId, event, deps = {}) {
           const { rows } = await dbImpl.query('SELECT source FROM whatsapp_contacts WHERE id = ?', [contactId]);
           source = rows[0]?.source ?? null;
         }
-        // Cliente que deixa o orgânico só com a equipe: nenhum robô fala com quem não veio de anúncio.
-        if (!isBotAllowedFor(settings, event.waId, source)) return;
+        // Cliente que deixa orgânico e/ou fora do horário só com a equipe: nenhum robô nem a IA responde.
+        if (!isBotAllowedFor(settings, event.waId, source, deps.now ? deps.now() : new Date())) return;
         aiOn = isAiActiveFor(settings, event.waId, source);
       } catch (error) {
         console.error('Atendente IA: erro ao ler a configuração:', error.message);

@@ -663,3 +663,34 @@ test('robôs só pra anúncio: erro ao ler a origem não derruba o atendimento (
   await settle();
   assert.equal(seen.reservation.length, 1);
 });
+
+const OPEN = { 1: [{ from: '17:00', to: '23:30' }] }; // só segunda
+const mondayAt = (hhmmBrt) => () => new Date(`2026-12-07T${hhmmBrt}:00-03:00`); // 07/12/2026 é segunda
+
+test('casa fechada: nem robô nem IA respondem', async () => {
+  const { seen, deps } = aiChain({ enabled: true, test_phones: [] }, { now: mondayAt('10:00') }, 'ad', { bot_open_hours: OPEN });
+  await ingestWhatsAppEvent(9, baseEvent({ body: 'Quero reservar' }), deps);
+  await settle();
+  for (const key of Object.keys(seen)) assert.equal(seen[key].length, 0, key);
+});
+
+test('casa aberta: a IA responde', async () => {
+  const { seen, deps } = aiChain({ enabled: true, test_phones: [] }, { now: mondayAt('18:00') }, 'ad', { bot_open_hours: OPEN });
+  await ingestWhatsAppEvent(9, baseEvent({ body: 'Quero reservar' }), deps);
+  await settle();
+  assert.equal(seen.ai.length, 1);
+});
+
+test('casa fechada: número liberado (extra_phones) ainda é atendido', async () => {
+  const { seen, deps } = aiChain({ enabled: true, extra_phones: ['5562981479128'] }, { now: mondayAt('10:00') }, 'organic', { bot_open_hours: OPEN });
+  await ingestWhatsAppEvent(9, baseEvent({ waId: '5562981479128', body: 'Oi' }), deps);
+  await settle();
+  assert.equal(seen.ai.length, 1);
+});
+
+test('sem bot_open_hours: responde a qualquer hora', async () => {
+  const { seen, deps } = aiChain({ enabled: false }, { now: mondayAt('04:00') }, 'ad');
+  await ingestWhatsAppEvent(9, baseEvent({ body: 'Oi' }), deps);
+  await settle();
+  assert.equal(seen.reservation.length, 1);
+});

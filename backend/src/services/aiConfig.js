@@ -56,10 +56,26 @@ const inPhoneList = (keys, waId) => {
   return Boolean(wa) && keys.some((p) => wa === p || wa.endsWith(p) || p.endsWith(wa));
 };
 
-// Os robôs em geral (não só a IA) podem falar com esse contato? Só filtra quando
-// bot_only_ad_leads está ligado: aí só lead de anúncio e números liberados são atendidos.
-export function isBotAllowedFor(settings, waId, source) {
-  if (!settings?.bot_only_ad_leads || source === 'ad') return true;
+// Casa aberta agora? bot_open_hours = { 0..6 (0 = domingo): [{ from: 'HH:MM', to: 'HH:MM' }] },
+// em Brasília (UTC-3). Sem a chave (ou vazia) não limita. Dia em exceptions[].closed conta como fechado.
+export function isOpenNow(settings, now = new Date()) {
+  const hours = settings?.bot_open_hours;
+  if (!hours || typeof hours !== 'object' || Object.keys(hours).length === 0) return true;
+  const local = new Date(now.getTime() - 3 * 3600e3);
+  const day = local.toISOString().slice(0, 10);
+  if ((settings.exceptions || []).some((e) => e.date === day && e.closed)) return false;
+  const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
+  const toMin = (hhmm) => Number(String(hhmm).slice(0, 2)) * 60 + Number(String(hhmm).slice(3, 5));
+  return (hours[local.getUTCDay()] || []).some((w) => minutes >= toMin(w.from) && minutes < toMin(w.to));
+}
+
+// Os robôs em geral (não só a IA) podem falar com esse contato agora? Dois filtros opcionais:
+// bot_only_ad_leads (só lead de anúncio) e bot_open_hours (só com a casa aberta). Números
+// liberados (ai.extra_phones / ai.test_phones) passam por ambos.
+export function isBotAllowedFor(settings, waId, source, now = new Date()) {
+  const adOk = !settings?.bot_only_ad_leads || source === 'ad';
+  const openOk = isOpenNow(settings, now);
+  if (adOk && openOk) return true;
   const ai = settings.ai || {};
   return inPhoneList(phoneKeys(ai.extra_phones), waId) || inPhoneList(phoneKeys(ai.test_phones), waId);
 }
