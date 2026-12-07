@@ -126,7 +126,8 @@ export async function fetchGoogleAdsData(config, { startDate, endDate }) {
     spend: Number(r.metrics?.costMicros || 0) / 1_000_000,
     clicks: Number(r.metrics?.clicks || 0),
     impressions: Number(r.metrics?.impressions || 0),
-    conversions: Number(r.metrics?.conversions || 0),
+    // daily_metrics.conversions é INTEGER; PMax com atribuição por dados manda fração (ex.: 81.23).
+    conversions: Math.round(Number(r.metrics?.conversions || 0)),
     conversionValue: Number(r.metrics?.conversionsValue || 0)
   }));
 
