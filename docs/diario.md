@@ -22,6 +22,8 @@
 
 ## Estado atual
 
+**07/12, "Servidor iniciando" reproduzido:** `www.furtherads.online` deu 503 por ~27 s enquanto `furtherads.online` respondia 200. A correção (`readyGate`) segue sem commit e sem deploy. Ver o último Registro.
+
 **02/12, WHATSAPPS VOLTARAM (deploy 18:36, push `a3472f0..bee070c`).** Eram 6 de 6 fora do ar por 405; agora 5 reais `connected` e a Demonstração em `qr`. Causa provada: o WhatsApp recusa a versão embutida no Baileys 7.0.0-rc14 com 405 "Connection Failure" e os 6 ficam em loop de reconexão. Última mensagem gravada: madrugada de 01/12. A correção busca a versão atual do WhatsApp Web ao conectar (`services/waVersion.js`). Reiniciar o app NÃO resolve. Ver o último Registro.
 
 **02/12, "Servidor iniciando" frequente: correção pronta, NÃO enviada.** O servidor passa a segurar o pedido até o banco ficar pronto (até 45 s) e as respostas trazem `X-Process`/`X-Process-Uptime`. Causa provável: processo que reinicia ou acorda do zero e leva ~35 s pra iniciar; ainda sem prova (faltam os logs do hPanel). Ver o último Registro. **Também sem commit:** script `backend/scripts/reset-admin-password.mjs` (senha do admin, 30/11).
@@ -1529,3 +1531,10 @@ O usuário pediu opinião sobre um relatório externo de melhorias, antes de man
 - **Resposta na abertura:** `services/closedBacklog.js` (`runClosedBacklog`, no `followupScheduler`, a cada 5 min): para cada cliente com `bot_open_hours`, se está aberto, pega o contato cuja última mensagem recebida chegou com a casa **fechada**, sem resposta da casa depois (equipe que assumiu fica fora), nas últimas 24 h, que passa no filtro de anúncio, marca em `info_replies` (topic `backlog`, uma vez por mensagem) e roda a cadeia de robôs/IA (`runBotChain`, extraída de `whatsappIngest.js`) com a última mensagem. Atraso máximo ~5 min depois de abrir. SQL conferido no Postgres real (SELECT).
 - **Banco (Malibu):** `bot_only_ad_leads = true` e `bot_open_hours` (almoço sex/sáb/dom 12–15h30; jantar seg–sex 17–23h30, sáb/dom 18–23h30) já gravados. Vale após o deploy.
 - Testes: backend 814/814, build do frontend ok. Tela não conferida no navegador.
+
+### 2026-12-07 — "Servidor iniciando" ao abrir o sistema (só diagnóstico)
+
+- **Sondagem (leitura, GET público):** `www` deu 503 de 14:45:06 a ~14:45:30 e depois 200; o endereço sem `www`, 200 em todas. A resposta não tem `X-Process`: o `readyGate` não está no ar.
+- **Leitura:** são processos separados; o do `www` inicia quando é chamado e a API recusa pedidos enquanto o `initDb()` roda. Por que o processo para continua sem prova (houve um commit às 14:37, que pode ter gerado deploy).
+- **Falta saber:** qual endereço o usuário abre.
+- **Opções:** usar sem `www`; subir o `readyGate`; fazer o `initDb` pular quando o schema já está atual.
