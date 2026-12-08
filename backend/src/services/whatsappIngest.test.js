@@ -44,7 +44,7 @@ test('ingestWhatsAppEvent grava o contato e a mensagem pro client_id informado',
 
   const messageCall = calls.find((c) => /INSERT INTO whatsapp_messages/.test(c.sql));
   assert.ok(messageCall);
-  assert.deepEqual(messageCall.params, [5, 1, 'inbound', 'Oi, quero reservar', 'wamid.ABC123', '2026-10-12T12:00:00.000Z', null, null]);
+  assert.deepEqual(messageCall.params, [5, 1, 'inbound', 'Oi, quero reservar', 'wamid.ABC123', '2026-10-12T12:00:00.000Z', null, null, null]);
 });
 
 test('ingestWhatsAppEvent baixa e guarda a midia quando a mensagem e nova', async () => {
@@ -693,4 +693,13 @@ test('sem bot_open_hours: responde a qualquer hora', async () => {
   await ingestWhatsAppEvent(9, baseEvent({ body: 'Oi' }), deps);
   await settle();
   assert.equal(seen.reservation.length, 1);
+});
+
+test('ingestWhatsAppEvent marca a linha 2 no contato e na mensagem', async () => {
+  const { db, calls } = makeFakeDb();
+  await ingestWhatsAppEvent(9, baseEvent({ line: 2, waMessageId: 'wamid.L2' }), { db });
+  const contactCall = calls.find((c) => /INSERT INTO whatsapp_contacts/.test(c.sql));
+  assert.equal(contactCall.params.at(-1), 2);
+  const messageCall = calls.find((c) => /INSERT INTO whatsapp_messages/.test(c.sql));
+  assert.equal(messageCall.params.at(-1), 2);
 });

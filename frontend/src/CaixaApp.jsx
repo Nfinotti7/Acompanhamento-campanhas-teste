@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Store, Lock, ArrowLeft, MessageCircle, Columns3, CalendarDays, CalendarCheck, LogOut, MoreHorizontal, QrCode, AlertTriangle } from 'lucide-react';
-import WhatsAppConnect from './components/WhatsAppConnect';
+import { WhatsAppConnections } from './components/WhatsAppConnect';
 import ReservationsView from './components/reservas/ReservationsView';
 import CaixaChatView from './components/CaixaChatView';
 import CaixaFunilView from './components/CaixaFunilView';
@@ -275,7 +275,7 @@ export default function CaixaApp() {
       )}
       {view === 'whatsapp' && (
         <div style={{ height: '100%', overflow: 'auto', padding: phone ? '12px' : 0, maxWidth: '560px' }}>
-          <WhatsAppConnect api={caixaApi} />
+          <WhatsAppConnections api={caixaApi} />
         </div>
       )}
       </div>

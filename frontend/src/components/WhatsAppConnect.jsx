@@ -7,7 +7,10 @@ const STUCK_MS = 45000;
 
 // Conexão do WhatsApp (Baileys) feita pelo próprio restaurante, logado pelo PIN:
 // mostra o status, o QR quando precisa, e deixa desconectar / trocar de número.
-export default function WhatsAppConnect({ api, defaultPhone = '' }) {
+// line = 2: segundo número do mesmo cliente (sessão própria); label é o nome do número.
+// clientId: só no painel do admin, que escolhe o cliente.
+export default function WhatsAppConnect({ api, defaultPhone = '', line = 1, label = '', clientId = null }) {
+  const extra = { ...(line === 2 && { line: 2 }), ...(clientId && { clientId }) };
   const [state, setState] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,13 +32,14 @@ export default function WhatsAppConnect({ api, defaultPhone = '' }) {
 
   useEffect(() => {
     let alive = true;
-    const load = () => api.get('/api/whatsapp/baileys/status')
+    const load = () => api.get('/api/whatsapp/baileys/status', { params: extra })
       .then((res) => { if (alive) apply(res.data); })
       .catch((err) => { if (alive) setError(err.response?.data?.error || 'Não foi possível consultar o WhatsApp.'); });
     load();
     const t = setInterval(load, POLL_MS);
     return () => { alive = false; clearInterval(t); };
-  }, [api]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, line, clientId]);
 
   const reset = async (confirmText) => {
     if (confirmText && !window.confirm(confirmText)) return;
@@ -43,7 +47,7 @@ export default function WhatsAppConnect({ api, defaultPhone = '' }) {
     waitingSince.current = null;
     setStuck(false);
     try {
-      const res = await api.post('/api/whatsapp/baileys/reset');
+      const res = await api.post('/api/whatsapp/baileys/reset', extra);
       apply(res.data);
     } catch (err) {
       alert(err.response?.data?.error || 'Não foi possível reiniciar a conexão.');
@@ -58,7 +62,7 @@ export default function WhatsAppConnect({ api, defaultPhone = '' }) {
     setPairCode('');
     setBusy(true);
     try {
-      const res = await api.post('/api/whatsapp/baileys/pairing-code', { phone: pairPhone });
+      const res = await api.post('/api/whatsapp/baileys/pairing-code', { phone: pairPhone, ...extra });
       setPairCode(res.data.code);
     } catch (err) {
       setPairError(err.response?.data?.error || 'Não foi possível gerar o código.');
@@ -76,7 +80,7 @@ export default function WhatsAppConnect({ api, defaultPhone = '' }) {
   if (error) {
     return (
       <section style={box}>
-        <h3 style={{ marginTop: 0 }}>Conexão do WhatsApp</h3>
+        <h3 style={{ marginTop: 0 }}>Conexão do WhatsApp{label ? ` · ${label}` : ''}</h3>
         <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
           {/oficial|Baileys/i.test(error)
             ? 'Este restaurante usa a API oficial do WhatsApp: não precisa de QR code.'
@@ -95,7 +99,7 @@ export default function WhatsAppConnect({ api, defaultPhone = '' }) {
 
   return (
     <section style={box}>
-      <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: '8px' }}><Smartphone size={18} /> Conexão do WhatsApp</h3>
+      <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: '8px' }}><Smartphone size={18} /> Conexão do WhatsApp{label ? ` · ${label}` : ''}</h3>
 
       {status === 'connected' && (
         <p style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: 0, fontWeight: 700, color: 'var(--accent-success)' }}>
@@ -124,14 +128,15 @@ export default function WhatsAppConnect({ api, defaultPhone = '' }) {
           ) : (
             <div style={{ width: '100%', textAlign: 'left', borderTop: '1px solid var(--border-color)', paddingTop: '14px', display: 'grid', gap: '10px' }}>
               <strong>Conectar com código (sem QR)</strong>
-              <form onSubmit={askCode} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                <input type="tel" value={pairPhone} onChange={(e) => setPairPhone(e.target.value)} placeholder="WhatsApp do restaurante, ex: (11) 99999-8888"
+              {/* div, não form: no painel do admin este bloco fica dentro do formulário de credenciais */}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <input type="tel" value={pairPhone} onChange={(e) => setPairPhone(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') askCode(e); }} placeholder="WhatsApp do restaurante, ex: (11) 99999-8888"
                   aria-label="Número do WhatsApp do restaurante" required
                   style={{ flex: '1 1 220px', minHeight: '44px', padding: '10px 12px', borderRadius: '10px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '1rem' }} />
-                <button type="submit" disabled={busy} style={{ ...btn, border: 'none', background: 'var(--accent-primary)', color: 'var(--on-accent)' }}>
+                <button type="button" onClick={askCode} disabled={busy || !pairPhone.trim()} style={{ ...btn, border: 'none', background: 'var(--accent-primary)', color: 'var(--on-accent)' }}>
                   {busy ? 'Gerando...' : 'Gerar código'}
                 </button>
-              </form>
+              </div>
               {pairError && <p style={{ margin: 0, color: 'var(--accent-danger)' }}>{pairError}</p>}
               {pairCode && (
                 <>
@@ -187,5 +192,28 @@ export default function WhatsAppConnect({ api, defaultPhone = '' }) {
         </div>
       )}
     </section>
+  );
+}
+
+// Todas as conexões do cliente: uma só, ou duas quando ele tem um segundo número
+// (linha 2). onlyExtra: mostra só a linha 2 (o painel do admin já tem a tela da linha 1).
+export function WhatsAppConnections({ api, clientId = null, onlyExtra = false }) {
+  const [lines, setLines] = useState(onlyExtra ? [] : [{ line: 1, label: null }]);
+
+  useEffect(() => {
+    let alive = true;
+    api.get('/api/whatsapp/baileys/lines', { params: clientId ? { clientId } : {} })
+      .then((res) => { if (alive && Array.isArray(res.data?.lines)) setLines(res.data.lines); })
+      .catch(() => { /* sem a lista, fica a conexão de sempre */ });
+    return () => { alive = false; };
+  }, [api, clientId]);
+
+  const shown = onlyExtra ? lines.filter((l) => l.line === 2) : lines;
+  return (
+    <div style={{ display: 'grid', gap: '16px' }}>
+      {shown.map((l) => (
+        <WhatsAppConnect key={l.line} api={api} line={l.line} label={l.label || ''} clientId={clientId} />
+      ))}
+    </div>
   );
 }

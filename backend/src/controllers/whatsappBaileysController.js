@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import { ensureConnection, getSharedConnectionState, resetClient, requestPairingCode, PairingError } from '../services/baileysClient.js';
 import { RelayError } from '../services/processRelay.js';
+import { lineKey, requestedLine, loadLines } from '../services/whatsappLines.js';
 
 export function resolveClientId(req) {
   return req.user.role === 'admin'
@@ -18,15 +19,21 @@ export async function getBaileysStatus(req, res) {
     }
 
     const { rows } = await db.query(
-      `SELECT connection_type FROM whatsapp_settings WHERE client_id = ?`,
+      `SELECT connection_type, line2_enabled FROM whatsapp_settings WHERE client_id = ?`,
       [clientId]
     );
     if (rows[0]?.connection_type !== 'baileys') {
       return res.status(400).json({ error: 'Este cliente não está configurado pro modo não-oficial (Baileys).' });
     }
+    // Segundo número (whatsappLines.js): a linha 2 tem sessão própria, chave "9-2".
+    const line = requestedLine(req);
+    if (line === 2 && !rows[0].line2_enabled) {
+      return res.status(400).json({ error: 'Este cliente não tem um segundo número.' });
+    }
+    const key = lineKey(clientId, line);
 
-    await ensureConnection(clientId);
-    return res.json(await getSharedConnectionState(clientId));
+    await ensureConnection(key);
+    return res.json(await getSharedConnectionState(key));
   } catch (error) {
     console.error('Get Baileys status error:', error);
     return res.status(500).json({ error: 'Erro ao conectar via WhatsApp Web.' });
@@ -43,14 +50,20 @@ export async function resetBaileys(req, res) {
       return res.status(400).json({ error: 'ID do cliente é obrigatório.' });
     }
     const { rows } = await db.query(
-      `SELECT connection_type FROM whatsapp_settings WHERE client_id = ?`,
+      `SELECT connection_type, line2_enabled FROM whatsapp_settings WHERE client_id = ?`,
       [clientId]
     );
     if (rows[0]?.connection_type !== 'baileys') {
       return res.status(400).json({ error: 'Este cliente não está configurado pro modo não-oficial (Baileys).' });
     }
-    await resetClient(clientId);
-    return res.json(await getSharedConnectionState(clientId));
+    // Segundo número (whatsappLines.js): a linha 2 tem sessão própria, chave "9-2".
+    const line = requestedLine(req);
+    if (line === 2 && !rows[0].line2_enabled) {
+      return res.status(400).json({ error: 'Este cliente não tem um segundo número.' });
+    }
+    const key = lineKey(clientId, line);
+    await resetClient(key);
+    return res.json(await getSharedConnectionState(key));
   } catch (error) {
     if (error instanceof RelayError) return res.status(503).json({ error: error.message });
     console.error('Reset Baileys error:', error);
@@ -66,13 +79,19 @@ export async function pairingCodeBaileys(req, res) {
       return res.status(400).json({ error: 'ID do cliente é obrigatório.' });
     }
     const { rows } = await db.query(
-      `SELECT connection_type FROM whatsapp_settings WHERE client_id = ?`,
+      `SELECT connection_type, line2_enabled FROM whatsapp_settings WHERE client_id = ?`,
       [clientId]
     );
     if (rows[0]?.connection_type !== 'baileys') {
       return res.status(400).json({ error: 'Este cliente não está configurado pro modo não-oficial (Baileys).' });
     }
-    const code = await requestPairingCode(clientId, req.body?.phone);
+    // Segundo número (whatsappLines.js): a linha 2 tem sessão própria, chave "9-2".
+    const line = requestedLine(req);
+    if (line === 2 && !rows[0].line2_enabled) {
+      return res.status(400).json({ error: 'Este cliente não tem um segundo número.' });
+    }
+    const key = lineKey(clientId, line);
+    const code = await requestPairingCode(key, req.body?.phone);
     return res.json({ code });
   } catch (error) {
     if (error instanceof PairingError || (error instanceof RelayError && error.userFacing)) {
@@ -81,5 +100,17 @@ export async function pairingCodeBaileys(req, res) {
     if (error instanceof RelayError) return res.status(503).json({ error: error.message });
     console.error('Pairing code error:', error);
     return res.status(500).json({ error: 'Não foi possível gerar o código. Tente de novo.' });
+  }
+}
+
+// Números do cliente: [{ line: 1, label }] ou, com o segundo número ligado, as duas linhas.
+export async function listBaileysLines(req, res) {
+  try {
+    const clientId = resolveClientId(req);
+    if (!clientId) return res.status(400).json({ error: 'ID do cliente é obrigatório.' });
+    return res.json({ lines: await loadLines(clientId) });
+  } catch (error) {
+    console.error('List Baileys lines error:', error);
+    return res.status(500).json({ error: 'Erro ao ler os números do WhatsApp.' });
   }
 }

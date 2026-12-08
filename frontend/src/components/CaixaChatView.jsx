@@ -108,6 +108,8 @@ export default function CaixaChatView({ caixaApi, lastEvent }) {
 
   // Conversas que o robô de reserva passou pra equipe: destaque até alguém abrir.
   const [needsAttention, setNeedsAttention] = useState(() => new Set());
+  // Segundo número do cliente: { 1: 'rótulo', 2: 'rótulo' } pro selo de cada conversa; null = um número só.
+  const [lines, setLines] = useState(null);
 
   useEffect(() => {
     if (!lastEvent) return;
@@ -128,6 +130,7 @@ export default function CaixaChatView({ caixaApi, lastEvent }) {
       setEventsTracking(Boolean(res.data.eventsTracking));
       setEventVersion((v) => v + 1);
       setConversations(res.data.conversations || []);
+      setLines(res.data.lines || null);
       setAdsOnly(Boolean(res.data.adsOnly));
     } catch (err) {
       console.error('Error fetching conversations:', err);
@@ -300,6 +303,7 @@ export default function CaixaChatView({ caixaApi, lastEvent }) {
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
+                    {lines && <LineBadge line={c.wa_line} lines={lines} />}
                     {eventsTracking && eventLabel(c.event_type) && (
                       <span style={{ fontSize: '0.62rem', fontWeight: 800, color: 'var(--accent-link)', border: '1px solid var(--accent-link)', borderRadius: '999px', padding: '0 6px', flexShrink: 0 }}>
                         {eventLabel(c.event_type, c.event_status)}
@@ -361,5 +365,17 @@ export default function CaixaChatView({ caixaApi, lastEvent }) {
         )}
       </div>
     </div>
+  );
+}
+
+// Selo do número por onde a conversa passou (cliente com dois números).
+export function LineBadge({ line, lines }) {
+  const second = Number(line) === 2;
+  const color = second ? 'var(--accent-warning)' : 'var(--text-secondary)';
+  return (
+    <span title={second ? 'Conversa no segundo número' : 'Conversa no número principal'}
+      style={{ fontSize: '0.62rem', fontWeight: 800, color, border: `1px solid ${color}`, borderRadius: '999px', padding: '0 6px', flexShrink: 0, whiteSpace: 'nowrap' }}>
+      {lines[second ? 2 : 1]}
+    </span>
   );
 }

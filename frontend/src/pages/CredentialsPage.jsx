@@ -3,6 +3,7 @@ import axios from 'axios';
 import { KeyRound, CheckCircle2, AlertCircle, Save, ShieldAlert, Info, MessageCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import GoogleCsvImport from '../components/GoogleCsvImport';
+import { WhatsAppConnections } from '../components/WhatsAppConnect';
 
 export default function CredentialsPage({ selectedClient }) {
   const { user } = useAuth();
@@ -500,6 +501,13 @@ export default function CredentialsPage({ selectedClient }) {
                     {baileysStatus.lastDisconnectReason.message ? ` · ${baileysStatus.lastDisconnectReason.message}` : ''}
                   </p>
                 )}
+              </div>
+            )}
+
+            {/* Segundo número do cliente (linha 2), quando ligado no banco (whatsapp_settings.line2_enabled). */}
+            {whatsappForm.connectionType === 'baileys' && hasWhatsappSettings && targetClientId && (
+              <div style={{ textAlign: 'left', marginBottom: '16px' }}>
+                <WhatsAppConnections api={axios} clientId={targetClientId} onlyExtra />
               </div>
             )}
 

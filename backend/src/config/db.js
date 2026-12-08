@@ -221,6 +221,14 @@ export async function initDb() {
   await query(`ALTER TABLE whatsapp_contacts ALTER COLUMN appointment_at TYPE TIMESTAMPTZ USING appointment_at AT TIME ZONE 'UTC'`);
   // 'cloud_api' (API oficial da Meta) ou 'baileys' (WhatsApp Web nao-oficial) -- escolhido por cliente.
   await query(`ALTER TABLE whatsapp_settings ADD COLUMN IF NOT EXISTS connection_type TEXT NOT NULL DEFAULT 'cloud_api'`);
+  // Segundo número (linha 2) no mesmo cliente, só Baileys (ver whatsappLines.js). Sem
+  // line2_enabled, o cliente segue com um número só e nada aparece na tela.
+  await query(`ALTER TABLE whatsapp_settings ADD COLUMN IF NOT EXISTS line2_enabled BOOLEAN NOT NULL DEFAULT false`);
+  await query(`ALTER TABLE whatsapp_settings ADD COLUMN IF NOT EXISTS line1_label TEXT`);
+  await query(`ALTER TABLE whatsapp_settings ADD COLUMN IF NOT EXISTS line2_label TEXT`);
+  // Por qual número a conversa/mensagem passou. NULL = linha 1 (o número principal).
+  await query(`ALTER TABLE whatsapp_contacts ADD COLUMN IF NOT EXISTS wa_line SMALLINT`);
+  await query(`ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS wa_line SMALLINT`);
   await query(`ALTER TABLE whatsapp_contacts ADD COLUMN IF NOT EXISTS notes TEXT`);
   await query(`ALTER TABLE whatsapp_contacts ADD COLUMN IF NOT EXISTS manual_stage TEXT`);
   await query(`ALTER TABLE whatsapp_contacts ADD COLUMN IF NOT EXISTS manual_stage_set_at TIMESTAMPTZ`);

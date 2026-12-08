@@ -27,7 +27,7 @@ test('sendToContact manda pelo Baileys, grava a mensagem e avisa a tela', async 
   assert.equal(id, 'wamid.X');
   assert.deepEqual(sent, [{ clientId: 7, waId: '5511999998888', body: 'Oi' }]);
   const insert = db.calls.find((c) => /INSERT INTO whatsapp_messages/.test(c.sql));
-  assert.deepEqual(insert.params, [7, 3, 'Oi', 'wamid.X', 'staff']);
+  assert.deepEqual(insert.params, [7, 3, 'Oi', 'wamid.X', 'staff', null]);
   assert.equal(events[0].name, 'message');
   assert.equal(events[0].data.direction, 'outbound');
 });
@@ -125,7 +125,7 @@ test('sendMediaToContact grava o arquivo e a mensagem antes de mandar pelo Baile
   assert.deepEqual(media.params.slice(0, 3), [7, 3, 'image/png']);
   const insert = db.calls.find((c) => /INSERT INTO whatsapp_messages/.test(c.sql));
   assert.equal(insert.params[2], 'Nosso cardápio');
-  assert.deepEqual(insert.params.slice(5), [55, 'image', 'cardapio.png']);
+  assert.deepEqual(insert.params.slice(5), [55, 'image', 'cardapio.png', null]);
   assert.equal(sent[0].body, 'Nosso cardápio');
   assert.equal(sent[0].opts.messageId, insert.params[3]);
   assert.deepEqual(sent[0].opts.media, { mediaId: 55, mediaType: 'image', mimeType: 'image/png', filename: 'cardapio.png' });
@@ -220,4 +220,28 @@ test('erro no funil não vira erro de envio', async () => {
   const id = await sendToContact({ clientId: 7, contactId: 3, body: 'Oi' },
     base({ advanceOnReply: async () => { throw new Error('banco caiu'); } }));
   assert.equal(id, 'wamid.F');
+});
+
+test('sendToContact responde pela linha 2 quando a conversa passou pelo segundo número', async () => {
+  const db = fakeDb({ contact: { wa_id: '5562999990000', wa_line: 2 }, settings: { connection_type: 'baileys', line2_enabled: true } });
+  const sent = [];
+  await sendToContact({ clientId: 9, contactId: 4, body: 'Oi' }, {
+    db,
+    sendViaBaileys: async (key, waId) => { sent.push({ key, waId }); return 'wamid.L2'; },
+    broadcast: () => {}
+  });
+  assert.deepEqual(sent, [{ key: '9-2', waId: '5562999990000' }]);
+  const insert = db.calls.find((c) => /INSERT INTO whatsapp_messages/.test(c.sql));
+  assert.equal(insert.params.at(-1), 2);
+});
+
+test('sendToContact ignora a linha 2 do contato se o cliente não tem segundo número', async () => {
+  const db = fakeDb({ contact: { wa_id: '5562999990000', wa_line: 2 }, settings: { connection_type: 'baileys', line2_enabled: false } });
+  const sent = [];
+  await sendToContact({ clientId: 9, contactId: 4, body: 'Oi' }, {
+    db,
+    sendViaBaileys: async (key) => { sent.push(key); return 'wamid.L1'; },
+    broadcast: () => {}
+  });
+  assert.deepEqual(sent, [9]);
 });

@@ -2,10 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { useBreakpoint } from '../responsive/useBreakpoint';
 import axios from 'axios';
 import { MessageCircle, Send } from 'lucide-react';
+import { LineBadge } from '../components/CaixaChatView';
 
 export default function WhatsAppInboxPage({ selectedClient, focusContactId, onFocusHandled }) {
   const phone = useBreakpoint() === 'phone';
   const [conversations, setConversations] = useState([]);
+  const [lines, setLines] = useState(null);
   const [selectedContactId, setSelectedContactId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [replyText, setReplyText] = useState('');
@@ -34,6 +36,7 @@ export default function WhatsAppInboxPage({ selectedClient, focusContactId, onFo
     try {
       const res = await axios.get('/api/whatsapp/conversations', { params: { clientId: selectedClient } });
       setConversations(res.data.conversations || []);
+      setLines(res.data.lines || null);
     } catch (err) {
       console.error('Error fetching conversations:', err);
     } finally {
@@ -130,8 +133,9 @@ export default function WhatsAppInboxPage({ selectedClient, focusContactId, onFo
                   borderBottom: '1px solid var(--border-color)'
                 }}
               >
-                <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.9rem' }}>
-                  {c.profile_name || c.wa_id}
+                <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.profile_name || c.wa_id}</span>
+                  {lines && <LineBadge line={c.wa_line} lines={lines} />}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                   {c.source === 'ad' ? `📢 ${c.ad_headline || 'Veio de anúncio'}` : 'Contato direto'}

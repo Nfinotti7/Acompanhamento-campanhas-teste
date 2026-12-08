@@ -6,6 +6,7 @@ import { balcaoOriginFilter } from '../services/whatsappOrigin.js';
 import { loadReservationSettings } from '../services/reservationStore.js';
 import { aiStateFor } from '../services/aiConfig.js';
 import { eventFilterSql, loadEventSummary } from '../services/eventLeads.js';
+import { lineLabels } from '../services/whatsappLines.js';
 
 function resolveClientId(req) {
   return req.user.role === 'admin'
@@ -30,7 +31,7 @@ export async function listConversations(req, res) {
     // conversa (last_read_at). created_at é gravado em UTC sem fuso, por isso a conversão.
     const { rows } = await db.query(
       `SELECT wc.id, wc.wa_id, wc.profile_name, wc.source, wc.ad_headline, wc.last_message_at, wc.profile_pic_media_id,
-              wc.bot_paused_until, wc.after_hours_at, wc.event_type, wc.event_status,
+              wc.bot_paused_until, wc.after_hours_at, wc.event_type, wc.event_status, wc.wa_line,
               EXISTS (SELECT 1 FROM reservation_conversations rc WHERE rc.contact_id = wc.id AND rc.status = 'active') AS bot_active,
               (SELECT MIN(sent_at) FROM whatsapp_messages WHERE contact_id = wc.id AND direction = 'inbound') as first_inbound_at,
               (SELECT MIN(sent_at) FROM whatsapp_messages WHERE contact_id = wc.id AND direction = 'outbound') as first_outbound_at,
@@ -68,8 +69,15 @@ export async function listConversations(req, res) {
         : null
     }));
 
+    // Segundo número (whatsappLines.js): rótulo de cada linha pro selo da lista. null = um número só.
+    const { rows: lineRows } = await db.query(
+      `SELECT line2_enabled, line1_label, line2_label FROM whatsapp_settings WHERE client_id = ?`,
+      [clientId]
+    );
+
     return res.json({
       conversations,
+      lines: lineLabels(lineRows[0]),
       adsOnly: filter.adsOnly,
       aiName: aiSettings?.ai?.name || '',
       eventsTracking: Boolean(clientRows[0]?.events_tracking)

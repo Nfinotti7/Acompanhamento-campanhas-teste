@@ -124,8 +124,8 @@ export async function ingestWhatsAppEvent(clientId, event, deps = {}) {
   const fromAd = Boolean(event.ctwaClid || event.adId);
 
   const { rows: contactRows } = await dbImpl.query(
-    `INSERT INTO whatsapp_contacts (client_id, wa_id, profile_name, ctwa_clid, ad_id, ad_headline, ad_body, source, last_message_at, ad_source_url, ad_referral_json, tracking_method, ad_reply_unmatched_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO whatsapp_contacts (client_id, wa_id, profile_name, ctwa_clid, ad_id, ad_headline, ad_body, source, last_message_at, ad_source_url, ad_referral_json, tracking_method, ad_reply_unmatched_json, wa_line)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (client_id, wa_id) DO UPDATE SET
        profile_name = COALESCE(excluded.profile_name, whatsapp_contacts.profile_name),
        ctwa_clid = COALESCE(whatsapp_contacts.ctwa_clid, excluded.ctwa_clid),
@@ -139,7 +139,9 @@ export async function ingestWhatsAppEvent(clientId, event, deps = {}) {
          THEN 'ctwa' ELSE COALESCE(whatsapp_contacts.tracking_method, excluded.tracking_method) END,
        ad_reply_unmatched_json = COALESCE(whatsapp_contacts.ad_reply_unmatched_json, excluded.ad_reply_unmatched_json),
        source = CASE WHEN whatsapp_contacts.source = 'ad' THEN 'ad' ELSE excluded.source END,
-       last_message_at = excluded.last_message_at
+       last_message_at = excluded.last_message_at,
+       -- Segundo número (whatsappLines.js): a conversa fica no número por onde passou por último.
+       wa_line = excluded.wa_line
      RETURNING id, (xmax = 0) AS inserted`,
     [
       clientId,
@@ -154,7 +156,8 @@ export async function ingestWhatsAppEvent(clientId, event, deps = {}) {
       event.adSourceUrl || null,
       event.referral ? JSON.stringify(event.referral) : null,
       fromAd ? 'ctwa' : null,
-      !fromAd && event.unmatchedAdReply ? JSON.stringify(event.unmatchedAdReply) : null
+      !fromAd && event.unmatchedAdReply ? JSON.stringify(event.unmatchedAdReply) : null,
+      event.line === 2 ? 2 : null
     ]
   );
   const contactId = contactRows[0].id;
@@ -202,11 +205,11 @@ export async function ingestWhatsAppEvent(clientId, event, deps = {}) {
   }
 
   const { rows: messageRows } = await dbImpl.query(
-    `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_at, media_type, media_filename)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_at, media_type, media_filename, wa_line)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (wa_message_id) DO NOTHING
      RETURNING id`,
-    [clientId, contactId, event.direction, event.body, event.waMessageId, event.sentAt, event.mediaType || null, event.filename || null]
+    [clientId, contactId, event.direction, event.body, event.waMessageId, event.sentAt, event.mediaType || null, event.filename || null, event.line === 2 ? 2 : null]
   );
 
   // Só baixa a mídia se a mensagem acabou de ser gravada -- se o WhatsApp reenviou a

@@ -27,6 +27,9 @@ export async function importHistoryMessages(dbImpl, clientId, messages, deps = {
   // Mais antiga primeiro: o primeiro contato (com o cartão do anúncio, se houver) define a origem.
   events.sort((a, b) => new Date(a.sentAt) - new Date(b.sentAt));
 
+  // Histórico da linha 2 (segundo número, ver whatsappLines.js): marca a linha nas
+  // mensagens e no contato novo. Contato que já existe mantém a linha que tinha.
+  const line = deps.line === 2 ? 2 : null;
   const contactIds = new Map();
   let inserted = 0;
   for (const event of events) {
@@ -34,8 +37,8 @@ export async function importHistoryMessages(dbImpl, clientId, messages, deps = {
     const fromAd = Boolean(event.ctwaClid || event.adId);
     if (!contactId || fromAd || event.profileName) {
       const { rows } = await dbImpl.query(
-        `INSERT INTO whatsapp_contacts (client_id, wa_id, profile_name, ctwa_clid, ad_id, ad_headline, ad_body, source, last_message_at, ad_source_url, ad_referral_json, tracking_method)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO whatsapp_contacts (client_id, wa_id, profile_name, ctwa_clid, ad_id, ad_headline, ad_body, source, last_message_at, ad_source_url, ad_referral_json, tracking_method, wa_line)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (client_id, wa_id) DO UPDATE SET
            profile_name = COALESCE(whatsapp_contacts.profile_name, excluded.profile_name),
            ctwa_clid = COALESCE(whatsapp_contacts.ctwa_clid, excluded.ctwa_clid),
@@ -51,18 +54,18 @@ export async function importHistoryMessages(dbImpl, clientId, messages, deps = {
         [
           clientId, event.waId, event.profileName, event.ctwaClid, event.adId, event.adHeadline, event.adBody,
           fromAd ? 'ad' : 'organic', event.sentAt, event.adSourceUrl || null,
-          event.referral ? JSON.stringify(event.referral) : null, fromAd ? 'ctwa' : null,
+          event.referral ? JSON.stringify(event.referral) : null, fromAd ? 'ctwa' : null, line,
         ]
       );
       contactId = rows[0].id;
       contactIds.set(event.waId, contactId);
     }
     const { rows } = await dbImpl.query(
-      `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_at, media_type, media_filename)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_at, media_type, media_filename, wa_line)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (wa_message_id) DO NOTHING
        RETURNING id`,
-      [clientId, contactId, event.direction, event.body, event.waMessageId, event.sentAt, event.mediaType || null, event.filename || null]
+      [clientId, contactId, event.direction, event.body, event.waMessageId, event.sentAt, event.mediaType || null, event.filename || null, line]
     );
     inserted += rows.length;
   }

@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { broadcast } from './sseHub.js';
 import { saveMedia } from './mediaStore.js';
 import { advanceOnHouseReply } from './crmStages.js';
+import { lineKey } from './whatsappLines.js';
 
 export class SendError extends Error {
   constructor(message, httpStatus) {
@@ -23,19 +24,21 @@ export function newBotMessageId() {
 
 async function loadContactAndSettings(dbImpl, clientId, contactId) {
   const { rows: contactRows } = await dbImpl.query(
-    'SELECT wa_id FROM whatsapp_contacts WHERE id = ? AND client_id = ?',
+    'SELECT wa_id, wa_line FROM whatsapp_contacts WHERE id = ? AND client_id = ?',
     [contactId, clientId]
   );
   const contact = contactRows[0];
   if (!contact) throw new SendError('Contato não encontrado.', 404);
 
   const { rows: settingsRows } = await dbImpl.query(
-    'SELECT phone_number_id, access_token, connection_type FROM whatsapp_settings WHERE client_id = ?',
+    'SELECT phone_number_id, access_token, connection_type, line2_enabled FROM whatsapp_settings WHERE client_id = ?',
     [clientId]
   );
   const settings = settingsRows[0];
   if (!settings) throw new SendError('WhatsApp não configurado para este cliente.', 400);
-  return { contact, settings };
+  // Segundo número (whatsappLines.js): responde pelo número por onde a conversa passou.
+  const line = settings.connection_type === 'baileys' && settings.line2_enabled && Number(contact.wa_line) === 2 ? 2 : null;
+  return { contact, settings, line, sessionKey: lineKey(clientId, line || 1) };
 }
 
 // Resposta da casa anda o funil (crmStages.js). A mensagem já saiu: erro aqui não pode virar
@@ -55,7 +58,7 @@ export async function sendToContact({ clientId, contactId, body, sentBy = 'staff
   const viaCloud = deps.sendWhatsAppMessage || sendWhatsAppMessage;
   const broadcastFn = deps.broadcast || broadcast;
 
-  const { contact, settings } = await loadContactAndSettings(dbImpl, clientId, contactId);
+  const { contact, settings, line, sessionKey } = await loadContactAndSettings(dbImpl, clientId, contactId);
 
   let waMessageId = null;
   if (settings.connection_type === 'baileys' && sentBy !== 'staff') {
@@ -64,13 +67,13 @@ export async function sendToContact({ clientId, contactId, body, sentBy = 'staff
     // o ingest reconhece o eco e não confunde o robô com um atendente (botPause.js).
     waMessageId = newBotMessageId();
     await dbImpl.query(
-      `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_by, sent_at, status)
-       VALUES (?, ?, 'outbound', ?, ?, ?, CURRENT_TIMESTAMP, 'pending')
+      `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_by, sent_at, status, wa_line)
+       VALUES (?, ?, 'outbound', ?, ?, ?, CURRENT_TIMESTAMP, 'pending', ?)
        ON CONFLICT (wa_message_id) DO NOTHING`,
-      [clientId, contactId, body, waMessageId, sentBy]
+      [clientId, contactId, body, waMessageId, sentBy, line]
     );
     try {
-      await viaBaileys(clientId, contact.wa_id, body, { messageId: waMessageId });
+      await viaBaileys(sessionKey, contact.wa_id, body, { messageId: waMessageId });
     } catch (error) {
       await dbImpl.query(`UPDATE whatsapp_messages SET status = 'failed' WHERE wa_message_id = ?`, [waMessageId]);
       throw error;
@@ -81,7 +84,7 @@ export async function sendToContact({ clientId, contactId, body, sentBy = 'staff
     );
   } else {
     if (settings.connection_type === 'baileys') {
-      waMessageId = await viaBaileys(clientId, contact.wa_id, body);
+      waMessageId = await viaBaileys(sessionKey, contact.wa_id, body);
     } else {
       const sendResult = await viaCloud({
         phoneNumberId: settings.phone_number_id,
@@ -95,11 +98,11 @@ export async function sendToContact({ clientId, contactId, body, sentBy = 'staff
     // O Baileys às vezes registra a própria mensagem enviada (messages.upsert) antes desta
     // linha -- com o mesmo wa_message_id. Nesse caso só completa o status e quem enviou.
     await dbImpl.query(
-      `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_by, sent_at, status)
-       VALUES (?, ?, 'outbound', ?, ?, ?, CURRENT_TIMESTAMP, 'sent')
+      `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_by, sent_at, status, wa_line)
+       VALUES (?, ?, 'outbound', ?, ?, ?, CURRENT_TIMESTAMP, 'sent', ?)
        ON CONFLICT (wa_message_id) DO UPDATE SET status = COALESCE(whatsapp_messages.status, excluded.status),
          sent_by = COALESCE(whatsapp_messages.sent_by, excluded.sent_by)`,
-      [clientId, contactId, body, waMessageId, sentBy]
+      [clientId, contactId, body, waMessageId, sentBy, line]
     );
   }
 
@@ -158,7 +161,7 @@ export async function sendMediaToContact({ clientId, contactId, data, mimeType, 
   if (!data || data.length === 0) throw new SendError('Arquivo vazio.', 400);
   if (data.length > MAX_ATTACHMENT_BYTES) throw new SendError('Arquivo grande demais (máximo 15 MB).', 413);
 
-  const { contact, settings } = await loadContactAndSettings(dbImpl, clientId, contactId);
+  const { contact, settings, line, sessionKey } = await loadContactAndSettings(dbImpl, clientId, contactId);
   const mime = mimeType || 'application/octet-stream';
   const mediaType = attachmentType(mime);
   const text = (caption || '').trim();
@@ -171,13 +174,13 @@ export async function sendMediaToContact({ clientId, contactId, data, mimeType, 
   if (settings.connection_type === 'baileys') {
     waMessageId = newBotMessageId();
     await dbImpl.query(
-      `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_by, sent_at, status, media_id, media_type, media_filename)
-       VALUES (?, ?, 'outbound', ?, ?, ?, CURRENT_TIMESTAMP, 'pending', ?, ?, ?)
+      `INSERT INTO whatsapp_messages (client_id, contact_id, direction, body, wa_message_id, sent_by, sent_at, status, media_id, media_type, media_filename, wa_line)
+       VALUES (?, ?, 'outbound', ?, ?, ?, CURRENT_TIMESTAMP, 'pending', ?, ?, ?, ?)
        ON CONFLICT (wa_message_id) DO NOTHING`,
-      [clientId, contactId, body, waMessageId, sentBy, mediaId, mediaType, filename || null]
+      [clientId, contactId, body, waMessageId, sentBy, mediaId, mediaType, filename || null, line]
     );
     try {
-      await viaBaileys(clientId, contact.wa_id, mediaCaption, {
+      await viaBaileys(sessionKey, contact.wa_id, mediaCaption, {
         messageId: waMessageId,
         media: { mediaId, mediaType, mimeType: mime, filename: filename || null }
       });

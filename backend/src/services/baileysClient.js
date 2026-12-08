@@ -29,6 +29,7 @@ import { createWaVersionProvider } from './waVersion.js';
 import { getExtraRelayHandlers } from './relayRegistry.js';
 import { loadMedia } from './mediaStore.js';
 import { requestFromOwner, processRelayQueue, publishStatus, readPublishedStatus, purgeRelayTables } from './processRelay.js';
+import { parseLineKey, lineKey } from './whatsappLines.js';
 
 const SESSIONS_DIR = process.env.BAILEYS_SESSIONS_DIR || path.join(os.homedir(), '.further_baileys_sessions');
 
@@ -269,7 +270,10 @@ export async function connectClient(clientId, deps = {}) {
   return state;
 }
 
+// clientId aqui é a chave da sessão: o client_id na linha 1, "9-2" na linha 2 (ver
+// whatsappLines.js). O que grava no banco usa dbClientId e marca a linha.
 async function doConnect(clientId, state, deps) {
+  const { clientId: dbClientId, line } = parseLineKey(clientId);
   // Import dinamico: a lib so e necessaria quando alguem de fato usa o modo Baileys.
   const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, downloadMediaMessage } = deps.baileys || await import('@whiskeysockets/baileys');
 
@@ -359,8 +363,8 @@ async function doConnect(clientId, state, deps) {
   sock.ev.on('messaging-history.set', async ({ messages, contacts, syncType, progress }) => {
     markActivity();
     try {
-      const r = await (deps.importHistoryMessages || importHistoryMessages)(db, Number(clientId), messages);
-      const names = await (deps.applyHistoryContactNames || applyHistoryContactNames)(db, Number(clientId), contacts);
+      const r = await (deps.importHistoryMessages || importHistoryMessages)(db, Number(dbClientId), messages, line === 2 ? { line } : undefined);
+      const names = await (deps.applyHistoryContactNames || applyHistoryContactNames)(db, Number(dbClientId), contacts);
       console.log(`Histórico [client ${clientId}]: tipo ${syncType}, progresso ${progress ?? '-'}%, `
         + `${r.messages} mensagem(ns) nova(s) em ${r.contacts} contato(s), ${names} nome(s) preenchido(s)`);
     } catch (error) {
@@ -376,7 +380,7 @@ async function doConnect(clientId, state, deps) {
       const status = baileysStatusToName(update?.status);
       if (!key?.fromMe || !status) continue;
       try {
-        await (deps.applyMessageStatus || applyMessageStatus)({ clientId, waMessageId: key.id, status });
+        await (deps.applyMessageStatus || applyMessageStatus)({ clientId: dbClientId, waMessageId: key.id, status });
       } catch (error) {
         console.error('Erro ao atualizar status de mensagem:', error.message);
       }
@@ -399,21 +403,22 @@ async function doConnect(clientId, state, deps) {
             download: () => downloadMediaMessage(msg, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage, logger: sock.logger })
           };
         }
-        const contactId = await ingestWhatsAppEvent(clientId, event);
+        if (line === 2) event.line = 2;
+        const contactId = await ingestWhatsAppEvent(dbClientId, event);
 
         // Veio de anúncio: busca campanha/conjunto/anúncio na Marketing API em segundo
         // plano, igual ao webhook oficial.
         if (event.adId) {
           console.log(`Baileys [client ${clientId}]: conversa de anúncio (ad ${event.adId}, clid ${event.ctwaClid ? 'sim' : 'não'})`);
-          resolveAd({ adId: event.adId, clientId })
+          resolveAd({ adId: event.adId, clientId: dbClientId })
             // Só com o nome da campanha dá pra saber se o anúncio é de evento.
-            .then(() => markEventLead(db, { clientId, contactId, at: event.sentAt }))
+            .then(() => markEventLead(db, { clientId: dbClientId, contactId, at: event.sentAt }))
             .catch((error) => console.error('Erro ao resolver anúncio:', error.message));
         }
 
         if (!msg.key?.fromMe) {
           refreshProfilePicture({
-            clientId,
+            clientId: dbClientId,
             contactId,
             getPictureUrl: () => sock.profilePictureUrl(`${event.waId}@s.whatsapp.net`, 'image')
           }).catch((error) => console.error('Erro ao atualizar foto de perfil:', error.message));
@@ -514,18 +519,20 @@ export async function reconnectAllBaileysClients(deps = {}) {
   }
 
   const { rows } = await dbImpl.query(
-    `SELECT client_id FROM whatsapp_settings WHERE connection_type = 'baileys'`
+    `SELECT client_id, line2_enabled FROM whatsapp_settings WHERE connection_type = 'baileys'`
   );
 
-  for (const row of rows) {
+  // Linha 2 (segundo número) tem sessão própria, com chave "9-2" (ver whatsappLines.js).
+  const keys = rows.flatMap((r) => (r.line2_enabled ? [r.client_id, lineKey(r.client_id, 2)] : [r.client_id]));
+  for (const key of keys) {
     try {
-      await connect(row.client_id, deps);
+      await connect(key, deps);
     } catch (error) {
-      console.error(`Erro ao reconectar Baileys pro cliente ${row.client_id}:`, error);
+      console.error(`Erro ao reconectar Baileys pro cliente ${key}:`, error);
     }
   }
 
-  return rows.map((r) => r.client_id);
+  return keys;
 }
 
 export function getConnectionState(clientId) {
@@ -662,7 +669,7 @@ export async function sendViaBaileys(clientId, waId, body, { messageId, media = 
   const jid = await resolveJid(clientId, state.sock, waId);
   let content = { text: body };
   if (media) {
-    const file = await loadMedia(state.deps?.db || db, media.mediaId, clientId, state.deps?.mediaStore || {});
+    const file = await loadMedia(state.deps?.db || db, media.mediaId, parseLineKey(clientId).clientId, state.deps?.mediaStore || {});
     if (!file) throw new Error('Arquivo do anexo não encontrado.');
     content = buildMediaContent(media, file.data, body);
   }
