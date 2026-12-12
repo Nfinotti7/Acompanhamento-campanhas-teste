@@ -1559,3 +1559,8 @@ O usuário pediu opinião sobre um relatório externo de melhorias, antes de man
 - **Mudança:** `waitlistQueue.js` ganhou `contactsThatWrote` (contatos com ao menos 1 mensagem `inbound`). `notifyEntry` só envia se o contato já escreveu (injetável por `deps.canMessage`). Erro na conferência = não envia. Vale para joined, near, called, noShow, left e requeued. `loadQueueState` devolve `can_message` em cada entrada ativa, e o `QueueBoard.jsx` mostra o selo "sem WhatsApp, chamar pelo nome". O fluxo por "FILA" segue igual: o ingest grava a mensagem recebida antes de chamar o robô.
 - **Efeito esperado:** nas 59 entradas de sexta, só 2 receberiam aviso. A recepção precisa mandar o cliente ler o QR da fila para ele receber os avisos.
 - **Não mexido:** aviso de cancelamento de reserva pela equipe (`reservationController.cancel`, 1 mensagem por ação), `followupBot` e `loyalty` (não conferi para quem enviam). Testes: backend 796/796, build do frontend ok. Tela não conferida no navegador.
+
+### 2026-12-12 (tarde) — Na Mesa: a regra "só quem já escreveu" virou opção, desligada por padrão
+- Clientes reclamaram de não receber o aviso. O usuário decidiu: o robô volta a mandar a primeira mensagem, e o risco de restrição fica com a casa.
+- Coluna nova `waitlist_settings.only_known_contacts` (BOOLEAN, padrão false), salva pelo `PUT` de configurações e com interruptor na tela de Configurações do Na Mesa ("Só mandar mensagem pra quem já escreveu pro restaurante"). Desligada: comportamento de antes de 12/12, sem consulta extra. Ligada: a regra do commit `569f258` e o selo "sem WhatsApp".
+- Testes: backend 798/798, build do frontend ok.

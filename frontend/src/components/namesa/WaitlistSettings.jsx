@@ -90,6 +90,15 @@ export default function WaitlistSettings({ api }) {
           <input type="checkbox" style={{ width: '20px', height: '20px', accentColor: 'var(--accent-primary)' }} checked={settings.notify_no_show} onChange={(e) => set('notify_no_show', e.target.checked)} />
           Mandar mensagem quando marcar "Não veio"
         </label>
+        <label style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', marginBottom: '16px', minHeight: '44px' }}>
+          <input type="checkbox" style={{ width: '20px', height: '20px', marginTop: '2px', flexShrink: 0, accentColor: 'var(--accent-primary)' }} checked={Boolean(settings.only_known_contacts)} onChange={(e) => set('only_known_contacts', e.target.checked)} />
+          <span>
+            Só mandar mensagem pra quem já escreveu pro restaurante
+            <span style={{ display: 'block', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+              Desligado, o robô manda a primeira mensagem pra quem foi digitado na fila. Com muitas por noite, o WhatsApp pode restringir o número por 24h.
+            </span>
+          </span>
+        </label>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', flexDirection: phone ? 'column' : 'row' }}>
           <button onClick={save} className="nm-btn nm-btn-primary" style={fullOnPhone}><Save size={16} /> Salvar</button>
           <button onClick={printQr} className="nm-btn nm-btn-muted" style={fullOnPhone}><Printer size={16} /> Imprimir QR da porta</button>

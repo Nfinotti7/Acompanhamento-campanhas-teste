@@ -442,6 +442,9 @@ export async function initDb() {
   await query(`ALTER TABLE whatsapp_contacts ADD COLUMN IF NOT EXISTS bot_paused_until TIMESTAMPTZ`);
   // Quem enviou a mensagem de saída: 'staff' (Caixa) ou o robô ('bot_reserva').
   await query(`ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS sent_by TEXT`);
+  // Na Mesa: com true, o robô da fila só avisa quem já escreveu pra casa (evita a
+  // restrição do WhatsApp por iniciar conversas). Padrão: avisa todo mundo.
+  await query(`ALTER TABLE waitlist_settings ADD COLUMN IF NOT EXISTS only_known_contacts BOOLEAN DEFAULT false`);
   // Número de WhatsApp que só roda em anúncio: contato novo sem o cartão do anúncio conta
   // como Meta Ads, sem campanha (tracking_method 'ads_number').
   await query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS whatsapp_ads_only BOOLEAN DEFAULT false`);

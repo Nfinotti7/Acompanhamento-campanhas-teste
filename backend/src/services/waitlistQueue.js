@@ -68,6 +68,7 @@ export async function loadSettings(dbImpl, clientId) {
     hold_minutes: row.hold_minutes ?? 10,
     near_threshold: row.near_threshold ?? 2,
     notify_no_show: row.notify_no_show ?? true,
+    only_known_contacts: row.only_known_contacts ?? false,
     messages: { ...DEFAULT_MESSAGES, ...(row.messages || {}) }
   };
 }
@@ -82,10 +83,14 @@ export async function loadQueueState(dbImpl, clientId, now = new Date()) {
   const queue = buildQueue(entries, now);
   const seatedTimes = entries.filter((e) => e.status === 'seated' && e.finished_at).map((e) => e.finished_at);
   const interval = seatingInterval(seatedTimes, { now, defaultMinutes: settings.default_minutes_per_party });
-  // Selo "sem WhatsApp" na tela: o robô não avisa quem nunca escreveu pra casa.
-  const active = [...queue.waiting, ...queue.called, ...queue.awaitingSize];
-  const wrote = await contactsThatWrote(dbImpl, clientId, active.map((e) => e.contact_id));
-  const withFlag = (e) => ({ ...e, can_message: Boolean(e.contact_id && wrote.has(Number(e.contact_id))) });
+  // Selo "sem WhatsApp" na tela, só com a opção ligada: aí o robô não avisa quem
+  // nunca escreveu pra casa.
+  let withFlag = (e) => e;
+  if (settings.only_known_contacts) {
+    const active = [...queue.waiting, ...queue.called, ...queue.awaitingSize];
+    const wrote = await contactsThatWrote(dbImpl, clientId, active.map((e) => e.contact_id));
+    withFlag = (e) => ({ ...e, can_message: Boolean(e.contact_id && wrote.has(Number(e.contact_id))) });
+  }
   return {
     waiting: queue.waiting.map((e) => withFlag({ ...e, estimated_wait: estimateWait(e.position, interval) })),
     called: queue.called.map(withFlag),
@@ -114,7 +119,8 @@ export async function contactsThatWrote(dbImpl, clientId, contactIds) {
 
 // O WhatsApp restringe o número que inicia muitas conversas por um cliente não oficial
 // (Baileys): na Mercearia, 73 primeiras mensagens do robô pra quem a recepção digitou o
-// telefone deram 24h de bloqueio em 11/12/2026. O robô só fala com quem já escreveu.
+// telefone deram 24h de bloqueio em 11/12/2026. Com only_known_contacts ligado, o robô
+// só fala com quem já escreveu. Desligado (padrão), avisa todo mundo e o risco é da casa.
 async function contactHasWritten(dbImpl, clientId, contactId) {
   return (await contactsThatWrote(dbImpl, clientId, [contactId])).has(Number(contactId));
 }
@@ -132,11 +138,13 @@ function resolveDeps(deps) {
 // a ação da recepcionista já foi gravada e não pode ser desfeita por causa disso.
 async function notifyEntry(dbImpl, entry, key, vars, { settings, send, canMessage }) {
   if (!entry.contact_id) return false;
-  try {
-    if (!(await canMessage(dbImpl, entry.client_id, entry.contact_id))) return false;
-  } catch (error) {
-    console.error(`Na Mesa: não deu pra conferir o contato da entrada ${entry.id}, sem aviso:`, error.message);
-    return false;
+  if (settings.only_known_contacts) {
+    try {
+      if (!(await canMessage(dbImpl, entry.client_id, entry.contact_id))) return false;
+    } catch (error) {
+      console.error(`Na Mesa: não deu pra conferir o contato da entrada ${entry.id}, sem aviso:`, error.message);
+      return false;
+    }
   }
   const body = renderMessage(settings.messages[key], {
     nome: firstName(entry.name),

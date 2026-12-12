@@ -118,14 +118,15 @@ export const saveSettings = handler(async (req, res, clientId) => {
   }
 
   await db.query(
-    `INSERT INTO waitlist_settings (client_id, whatsapp_number, default_minutes_per_party, hold_minutes, near_threshold, notify_no_show, messages, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, now())
+    `INSERT INTO waitlist_settings (client_id, whatsapp_number, default_minutes_per_party, hold_minutes, near_threshold, notify_no_show, only_known_contacts, messages, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, now())
      ON CONFLICT (client_id) DO UPDATE SET
        whatsapp_number = excluded.whatsapp_number,
        default_minutes_per_party = excluded.default_minutes_per_party,
        hold_minutes = excluded.hold_minutes,
        near_threshold = excluded.near_threshold,
        notify_no_show = excluded.notify_no_show,
+       only_known_contacts = excluded.only_known_contacts,
        messages = excluded.messages,
        updated_at = now()`,
     [
@@ -135,6 +136,7 @@ export const saveSettings = handler(async (req, res, clientId) => {
       intInRange(body.hold_minutes, 1, 60, current.hold_minutes),
       intInRange(body.near_threshold, 0, 10, current.near_threshold),
       typeof body.notify_no_show === 'boolean' ? body.notify_no_show : current.notify_no_show,
+      typeof body.only_known_contacts === 'boolean' ? body.only_known_contacts : current.only_known_contacts,
       JSON.stringify(messages)
     ]
   );

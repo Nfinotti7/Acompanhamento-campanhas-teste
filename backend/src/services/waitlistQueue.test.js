@@ -249,18 +249,22 @@ test('loadQueueState lista quem saiu nas últimas 2h, mais recente primeiro', as
   assert.deepEqual(state.recent.map((e) => e.id), [2, 1]);
 });
 
-test('robô não manda nada pra quem nunca escreveu pra casa (entrada digitada pela recepção)', async () => {
+test('com a opção ligada, robô não manda nada pra quem nunca escreveu pra casa', async () => {
   const entry = { id: 9, client_id: 1, contact_id: 3, name: 'Ana Souza', status: 'called' };
-  const db = fakeDb([[/UPDATE waitlist_entries SET status/, { rows: [entry] }]]);
+  const db = fakeDb([
+    [/FROM waitlist_settings/, { rows: [{ only_known_contacts: true }] }],
+    [/UPDATE waitlist_entries SET status/, { rows: [entry] }]
+  ]);
   const { sent, deps: d } = deps({ canMessage: async () => false });
   const result = await transitionEntry(db, { clientId: 1, entryId: 9, action: 'call' }, d);
   assert.equal(result.id, 9);
   assert.equal(sent.length, 0);
 });
 
-test('sem a conferência padrão, contato sem mensagem recebida não recebe aviso', async () => {
+test('com a opção ligada e a conferência padrão, contato sem mensagem recebida não recebe aviso', async () => {
   const entry = { id: 9, client_id: 1, contact_id: 3, name: 'Ana Souza', status: 'called' };
   const db = fakeDb([
+    [/FROM waitlist_settings/, { rows: [{ only_known_contacts: true }] }],
     [/UPDATE waitlist_entries SET status/, { rows: [entry] }],
     [/direction = 'inbound'/, { rows: [] }]
   ]);
@@ -270,9 +274,10 @@ test('sem a conferência padrão, contato sem mensagem recebida não recebe avis
   assert.equal(sent.length, 0);
 });
 
-test('com a conferência padrão, quem já escreveu recebe o aviso', async () => {
+test('com a opção ligada e a conferência padrão, quem já escreveu recebe o aviso', async () => {
   const entry = { id: 9, client_id: 1, contact_id: 3, name: 'Ana Souza', status: 'called' };
   const db = fakeDb([
+    [/FROM waitlist_settings/, { rows: [{ only_known_contacts: true }] }],
     [/UPDATE waitlist_entries SET status/, { rows: [entry] }],
     [/direction = 'inbound'/, { rows: [{ contact_id: 3 }] }]
   ]);
@@ -282,8 +287,9 @@ test('com a conferência padrão, quem já escreveu recebe o aviso', async () =>
   assert.equal(sent.length, 1);
 });
 
-test('addManualEntry de número que nunca escreveu entra na fila sem mensagem', async () => {
+test('com a opção ligada, addManualEntry de número que nunca escreveu entra na fila sem mensagem', async () => {
   const db = fakeDb([
+    [/FROM waitlist_settings/, { rows: [{ only_known_contacts: true }] }],
     [/INSERT INTO whatsapp_contacts/, { rows: [{ id: 3 }] }],
     [/INSERT INTO waitlist_entries/, { rows: [{ id: 9 }] }],
     [/SET status = 'waiting'/, { rows: [{ id: 9, client_id: 1, contact_id: 3, name: 'Ana', status: 'waiting', party_size: 2, joined_at: NOW.toISOString() }] }]
@@ -294,8 +300,9 @@ test('addManualEntry de número que nunca escreveu entra na fila sem mensagem', 
   assert.equal(sent.length, 0);
 });
 
-test('loadQueueState marca can_message só em quem já escreveu', async () => {
+test('com a opção ligada, loadQueueState marca can_message só em quem já escreveu', async () => {
   const db = fakeDb([
+    [/FROM waitlist_settings/, { rows: [{ only_known_contacts: true }] }],
     [/FROM waitlist_entries/, { rows: [
       { id: 1, contact_id: 3, status: 'waiting', joined_at: minAgo(10) },
       { id: 2, contact_id: 4, status: 'waiting', joined_at: minAgo(5) },
@@ -312,4 +319,20 @@ test('contactsThatWrote sem contatos não consulta o banco', async () => {
   const set = await contactsThatWrote(db, 1, [null, undefined]);
   assert.equal(set.size, 0);
   assert.equal(db.calls.length, 0);
+});
+
+test('com a opção desligada (padrão), o robô avisa mesmo quem nunca escreveu', async () => {
+  const entry = { id: 9, client_id: 1, contact_id: 3, name: 'Ana Souza', status: 'called' };
+  const db = fakeDb([[/UPDATE waitlist_entries SET status/, { rows: [entry] }]]);
+  const { sent, deps: d } = deps({ canMessage: async () => { throw new Error('não devia conferir'); } });
+  await transitionEntry(db, { clientId: 1, entryId: 9, action: 'call' }, d);
+  assert.equal(sent.length, 1);
+  assert.ok(!db.calls.some((c) => /direction = 'inbound'/.test(c.sql)));
+});
+
+test('com a opção desligada, loadQueueState não marca nem consulta mensagens', async () => {
+  const db = fakeDb([[/FROM waitlist_entries/, { rows: [{ id: 1, contact_id: 3, status: 'waiting', joined_at: minAgo(10) }] }]]);
+  const state = await loadQueueState(db, 1, NOW);
+  assert.equal(state.waiting[0].can_message, undefined);
+  assert.ok(!db.calls.some((c) => /direction = 'inbound'/.test(c.sql)));
 });
