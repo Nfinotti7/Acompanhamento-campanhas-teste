@@ -82,10 +82,14 @@ export async function loadQueueState(dbImpl, clientId, now = new Date()) {
   const queue = buildQueue(entries, now);
   const seatedTimes = entries.filter((e) => e.status === 'seated' && e.finished_at).map((e) => e.finished_at);
   const interval = seatingInterval(seatedTimes, { now, defaultMinutes: settings.default_minutes_per_party });
+  // Selo "sem WhatsApp" na tela: o robô não avisa quem nunca escreveu pra casa.
+  const active = [...queue.waiting, ...queue.called, ...queue.awaitingSize];
+  const wrote = await contactsThatWrote(dbImpl, clientId, active.map((e) => e.contact_id));
+  const withFlag = (e) => ({ ...e, can_message: Boolean(e.contact_id && wrote.has(Number(e.contact_id))) });
   return {
-    waiting: queue.waiting.map((e) => ({ ...e, estimated_wait: estimateWait(e.position, interval) })),
-    called: queue.called,
-    awaitingSize: queue.awaitingSize,
+    waiting: queue.waiting.map((e) => withFlag({ ...e, estimated_wait: estimateWait(e.position, interval) })),
+    called: queue.called.map(withFlag),
+    awaitingSize: queue.awaitingSize.map(withFlag),
     settings,
     interval,
     summary: daySummary(entries, now),
@@ -96,9 +100,29 @@ export async function loadQueueState(dbImpl, clientId, now = new Date()) {
   };
 }
 
+// Contatos (entre os pedidos) que já mandaram ao menos uma mensagem pra casa.
+export async function contactsThatWrote(dbImpl, clientId, contactIds) {
+  const ids = [...new Set(contactIds.filter(Boolean).map(Number))];
+  if (ids.length === 0) return new Set();
+  const { rows } = await dbImpl.query(
+    `SELECT DISTINCT contact_id FROM whatsapp_messages
+     WHERE client_id = ? AND direction = 'inbound' AND contact_id = ANY(?)`,
+    [clientId, ids]
+  );
+  return new Set(rows.map((r) => Number(r.contact_id)));
+}
+
+// O WhatsApp restringe o número que inicia muitas conversas por um cliente não oficial
+// (Baileys): na Mercearia, 73 primeiras mensagens do robô pra quem a recepção digitou o
+// telefone deram 24h de bloqueio em 11/12/2026. O robô só fala com quem já escreveu.
+async function contactHasWritten(dbImpl, clientId, contactId) {
+  return (await contactsThatWrote(dbImpl, clientId, [contactId])).has(Number(contactId));
+}
+
 function resolveDeps(deps) {
   return {
     send: deps.send || sendToContact,
+    canMessage: deps.canMessage || contactHasWritten,
     broadcastFn: deps.broadcast || broadcast,
     now: deps.now ? deps.now() : new Date()
   };
@@ -106,8 +130,14 @@ function resolveDeps(deps) {
 
 // Mensagem automática de um marco. Falha de envio (WhatsApp caído) só vai pro log:
 // a ação da recepcionista já foi gravada e não pode ser desfeita por causa disso.
-async function notifyEntry(entry, key, vars, { settings, send }) {
+async function notifyEntry(dbImpl, entry, key, vars, { settings, send, canMessage }) {
   if (!entry.contact_id) return false;
+  try {
+    if (!(await canMessage(dbImpl, entry.client_id, entry.contact_id))) return false;
+  } catch (error) {
+    console.error(`Na Mesa: não deu pra conferir o contato da entrada ${entry.id}, sem aviso:`, error.message);
+    return false;
+  }
   const body = renderMessage(settings.messages[key], {
     nome: firstName(entry.name),
     tolerancia: settings.hold_minutes,
@@ -131,14 +161,14 @@ async function claimNear(dbImpl, entryId) {
 }
 
 export async function afterQueueChange(dbImpl, clientId, deps = {}, reason = 'update') {
-  const { send, broadcastFn, now } = resolveDeps(deps);
+  const { send, canMessage, broadcastFn, now } = resolveDeps(deps);
   const state = await loadQueueState(dbImpl, clientId, now);
   const limit = state.settings.near_threshold + 1;
   for (const entry of state.waiting) {
     if (entry.position > limit || entry.notified_near) continue;
     if (!(await claimNear(dbImpl, entry.id))) continue;
     if (entry.position > 1) {
-      await notifyEntry(entry, 'near', { faltam: formatGroupsAhead(entry.position - 1) }, { settings: state.settings, send });
+      await notifyEntry(dbImpl, entry, 'near', { faltam: formatGroupsAhead(entry.position - 1) }, { settings: state.settings, send, canMessage });
     }
   }
   broadcastFn(clientId, 'waitlist', { reason, changedAt: now.toISOString() });
@@ -148,7 +178,7 @@ export async function afterQueueChange(dbImpl, clientId, deps = {}, reason = 'up
 // awaiting_size -> waiting. joined_at é renovado aqui: a posição conta a partir de
 // quando a pessoa respondeu o número de pessoas.
 export async function enterQueue(dbImpl, { clientId, entryId, partySize, needsCheck = false }, deps = {}) {
-  const { send, now } = resolveDeps(deps);
+  const { send, canMessage, now } = resolveDeps(deps);
   const { rows } = await dbImpl.query(
     `UPDATE waitlist_entries SET status = 'waiting', party_size = ?, needs_check = ?, joined_at = CURRENT_TIMESTAMP
      WHERE id = ? AND client_id = ? AND status = 'awaiting_size' RETURNING *`,
@@ -160,7 +190,7 @@ export async function enterQueue(dbImpl, { clientId, entryId, partySize, needsCh
   const me = state.waiting.find((e) => e.id === rows[0].id) || { ...rows[0], position: 1, estimated_wait: estimateWait(1, state.interval) };
   // Já entrou perto da vez: o "Entrou" já diz a posição, não manda "quase lá" logo depois.
   if (me.position <= state.settings.near_threshold + 1) await claimNear(dbImpl, me.id);
-  await notifyEntry(me, 'joined', { posicao: me.position, espera: me.estimated_wait }, { settings: state.settings, send });
+  await notifyEntry(dbImpl, me, 'joined', { posicao: me.position, espera: me.estimated_wait }, { settings: state.settings, send, canMessage });
   const after = await afterQueueChange(dbImpl, clientId, deps, 'joined');
   // Aviso no tablet/celular da recepção, mesmo com o Na Mesa fechado. Teste (db falso) não manda.
   const notify = deps.notifyJoined || (dbImpl === db ? notifyQueueJoined : null);
@@ -184,7 +214,7 @@ const TRANSITIONS = {
 export async function transitionEntry(dbImpl, { clientId, entryId, action }, deps = {}) {
   const t = TRANSITIONS[action];
   if (!t) throw new Error(`Ação inválida: ${action}`);
-  const { send, now } = resolveDeps(deps);
+  const { send, canMessage, now } = resolveDeps(deps);
   const placeholders = t.from.map(() => '?').join(', ');
   let rows;
   try {
@@ -211,7 +241,7 @@ export async function transitionEntry(dbImpl, { clientId, entryId, action }, dep
     if (me && me.position <= state.settings.near_threshold + 1) await claimNear(dbImpl, me.id);
   }
   const silent = action === 'noShow' && !settings.notify_no_show;
-  if (t.message && !silent) await notifyEntry(entry, t.message, vars, { settings, send });
+  if (t.message && !silent) await notifyEntry(dbImpl, entry, t.message, vars, { settings, send, canMessage });
   await afterQueueChange(dbImpl, clientId, deps);
   return entry;
 }

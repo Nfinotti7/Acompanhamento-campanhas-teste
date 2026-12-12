@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildQueue, seatingInterval, estimateWait, daySummary,
-  transitionEntry, enterQueue, afterQueueChange, addManualEntry, loadQueueState
+  transitionEntry, enterQueue, afterQueueChange, addManualEntry, loadQueueState, contactsThatWrote
 } from './waitlistQueue.js';
 
 const NOW = new Date('2026-10-15T23:00:00Z');
@@ -68,6 +68,7 @@ const deps = (extra = {}) => {
     sent, events,
     deps: {
       send: async (msg) => { sent.push(msg); return 'wamid'; },
+      canMessage: async () => true,
       broadcast: (clientId, name, data) => events.push({ clientId, name, data }),
       now: () => NOW,
       ...extra
@@ -246,4 +247,69 @@ test('loadQueueState lista quem saiu nas últimas 2h, mais recente primeiro', as
   ]);
   const state = await loadQueueState(db, 1, NOW);
   assert.deepEqual(state.recent.map((e) => e.id), [2, 1]);
+});
+
+test('robô não manda nada pra quem nunca escreveu pra casa (entrada digitada pela recepção)', async () => {
+  const entry = { id: 9, client_id: 1, contact_id: 3, name: 'Ana Souza', status: 'called' };
+  const db = fakeDb([[/UPDATE waitlist_entries SET status/, { rows: [entry] }]]);
+  const { sent, deps: d } = deps({ canMessage: async () => false });
+  const result = await transitionEntry(db, { clientId: 1, entryId: 9, action: 'call' }, d);
+  assert.equal(result.id, 9);
+  assert.equal(sent.length, 0);
+});
+
+test('sem a conferência padrão, contato sem mensagem recebida não recebe aviso', async () => {
+  const entry = { id: 9, client_id: 1, contact_id: 3, name: 'Ana Souza', status: 'called' };
+  const db = fakeDb([
+    [/UPDATE waitlist_entries SET status/, { rows: [entry] }],
+    [/direction = 'inbound'/, { rows: [] }]
+  ]);
+  const { sent, deps: d } = deps();
+  delete d.canMessage;
+  await transitionEntry(db, { clientId: 1, entryId: 9, action: 'call' }, d);
+  assert.equal(sent.length, 0);
+});
+
+test('com a conferência padrão, quem já escreveu recebe o aviso', async () => {
+  const entry = { id: 9, client_id: 1, contact_id: 3, name: 'Ana Souza', status: 'called' };
+  const db = fakeDb([
+    [/UPDATE waitlist_entries SET status/, { rows: [entry] }],
+    [/direction = 'inbound'/, { rows: [{ contact_id: 3 }] }]
+  ]);
+  const { sent, deps: d } = deps();
+  delete d.canMessage;
+  await transitionEntry(db, { clientId: 1, entryId: 9, action: 'call' }, d);
+  assert.equal(sent.length, 1);
+});
+
+test('addManualEntry de número que nunca escreveu entra na fila sem mensagem', async () => {
+  const db = fakeDb([
+    [/INSERT INTO whatsapp_contacts/, { rows: [{ id: 3 }] }],
+    [/INSERT INTO waitlist_entries/, { rows: [{ id: 9 }] }],
+    [/SET status = 'waiting'/, { rows: [{ id: 9, client_id: 1, contact_id: 3, name: 'Ana', status: 'waiting', party_size: 2, joined_at: NOW.toISOString() }] }]
+  ]);
+  const { sent, deps: d } = deps({ canMessage: async () => false, notifyJoined: () => {} });
+  const me = await addManualEntry(db, { clientId: 1, name: 'Ana', phone: '(62) 99999-8888', partySize: 2 }, d);
+  assert.equal(me.id, 9);
+  assert.equal(sent.length, 0);
+});
+
+test('loadQueueState marca can_message só em quem já escreveu', async () => {
+  const db = fakeDb([
+    [/FROM waitlist_entries/, { rows: [
+      { id: 1, contact_id: 3, status: 'waiting', joined_at: minAgo(10) },
+      { id: 2, contact_id: 4, status: 'waiting', joined_at: minAgo(5) },
+      { id: 3, contact_id: null, status: 'waiting', joined_at: minAgo(2) }
+    ] }],
+    [/direction = 'inbound'/, { rows: [{ contact_id: 3 }] }]
+  ]);
+  const state = await loadQueueState(db, 1, NOW);
+  assert.deepEqual(state.waiting.map((e) => e.can_message), [true, false, false]);
+});
+
+test('contactsThatWrote sem contatos não consulta o banco', async () => {
+  const db = fakeDb([]);
+  const set = await contactsThatWrote(db, 1, [null, undefined]);
+  assert.equal(set.size, 0);
+  assert.equal(db.calls.length, 0);
 });

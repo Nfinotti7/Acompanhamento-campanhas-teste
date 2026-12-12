@@ -60,6 +60,8 @@ function setup() {
   const deps = {
     db,
     send: async (m) => { sent.push(m.body); return 'wamid'; },
+    // O ingest grava a mensagem recebida antes do robô: quem fala com o robô já escreveu.
+    canMessage: async () => true,
     broadcast: () => {},
     now: () => NOW
   };

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Bell, Check, UserX, Trash2, Plus, Pencil, AlertTriangle, MessageCircle, MoreVertical, Undo2, ArrowDownToLine } from 'lucide-react';
+import { Bell, Check, UserX, Trash2, Plus, Pencil, AlertTriangle, MessageCircle, MoreVertical, Undo2, ArrowDownToLine, MessageCircleOff } from 'lucide-react';
 
 const FINISHED_LABEL = { seated: 'sentou', no_show: 'não veio', left: 'saiu da fila', removed: 'removido' };
 import { useBreakpoint } from '../../responsive/useBreakpoint';
@@ -108,6 +108,11 @@ export default function QueueBoard({ api, refreshKey, onReconnect }) {
         {entry.needs_check && (
           <span style={{ color: 'var(--accent-warning)', fontSize: '0.85rem', marginLeft: '8px', whiteSpace: 'nowrap' }}>
             <AlertTriangle size={14} style={{ verticalAlign: 'middle' }} /> conferir pessoas
+          </span>
+        )}
+        {entry.can_message === false && (
+          <span title="Essa pessoa nunca mandou mensagem pra casa: o WhatsApp bloqueia o número quando o robô inicia conversas. Chame pelo nome." style={{ color: 'var(--accent-warning)', fontSize: '0.85rem', marginLeft: '8px', whiteSpace: 'nowrap' }}>
+            <MessageCircleOff size={14} style={{ verticalAlign: 'middle' }} /> sem WhatsApp, chamar pelo nome
           </span>
         )}
       </div>
