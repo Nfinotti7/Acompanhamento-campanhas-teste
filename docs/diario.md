@@ -1564,3 +1564,8 @@ O usuário pediu opinião sobre um relatório externo de melhorias, antes de man
 - Clientes reclamaram de não receber o aviso. O usuário decidiu: o robô volta a mandar a primeira mensagem, e o risco de restrição fica com a casa.
 - Coluna nova `waitlist_settings.only_known_contacts` (BOOLEAN, padrão false), salva pelo `PUT` de configurações e com interruptor na tela de Configurações do Na Mesa ("Só mandar mensagem pra quem já escreveu pro restaurante"). Desligada: comportamento de antes de 12/12, sem consulta extra. Ligada: a regra do commit `569f258` e o selo "sem WhatsApp".
 - Testes: backend 798/798, build do frontend ok.
+
+### 2026-12-12 (noite) — Alma sem receber (Bad MAC) e queda causada por SET no pooler
+- **Alma (7):** enviava, mas não recebia desde 11/12 à tarde. Os logs mostram `Bad MAC` / "Failed to decrypt message with any known session": a sessão Signal corrompeu, e o vigia de 20 min só reconecta, sem resolver. A sessão foi resetada pelo `baileys_relay` (kind `reset`) e precisa de QR novo. Malibu (9) e Mercearia (13) também estão `disconnected` pedindo QR; o Malibu não grava mensagem desde 09/12.
+- **Incidente meu:** consultas de diagnóstico com `SET default_transaction_read_only = on` no pooler 6543 vazaram para uma conexão do servidor. Por volta das 17:44–17:53, o app reiniciou em loop com "cannot execute CREATE TABLE in a read-only transaction", e o `/api/staff/...` deu 503. Resolvido com `pg_terminate_backend` no pid preso. Regra: nesse banco, nunca usar `SET` de sessão; para ler com segurança, usar `BEGIN READ ONLY`.
+- Os 5xx desde ~11h são anteriores a isso: é o "Servidor iniciando" de sempre (`lsnode: no request in 300 seconds, exit` e partida a frio). A correção (`readyGate`) segue sem commit.
