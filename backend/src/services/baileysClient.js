@@ -30,6 +30,7 @@ import { getExtraRelayHandlers } from './relayRegistry.js';
 import { loadMedia } from './mediaStore.js';
 import { requestFromOwner, processRelayQueue, publishStatus, readPublishedStatus, purgeRelayTables } from './processRelay.js';
 import { parseLineKey, lineKey } from './whatsappLines.js';
+import { useSafeAuthState } from './sessionAuthState.js';
 
 const SESSIONS_DIR = process.env.BAILEYS_SESSIONS_DIR || path.join(os.homedir(), '.further_baileys_sessions');
 
@@ -147,6 +148,16 @@ function readOwner() {
 function writeOwner() {
   fs.mkdirSync(SESSIONS_DIR, { recursive: true });
   fs.writeFileSync(ownerFile(), JSON.stringify({ instanceId: INSTANCE_ID, pid: process.pid, heartbeatAt: Date.now() }));
+}
+
+// Na subida, se outro processo ainda está vivo como dono, ele leva até OWNER_HEARTBEAT_MS
+// pra perceber que perdeu a vez e fechar as conexões. Conectar antes disso deixa os dois
+// ligados na mesma sessão (conflito 440) e gravando as mesmas chaves ao mesmo tempo, o
+// que corrompe a sessão. Devolve quantos ms esperar antes de conectar.
+export function startupWaitMs({ previous, instanceId, now = Date.now(), staleMs = OWNER_STALE_MS, heartbeatMs = OWNER_HEARTBEAT_MS }) {
+  if (!previous || previous.instanceId === instanceId) return 0;
+  if (now - Number(previous.heartbeatAt || 0) > staleMs) return 0;
+  return heartbeatMs + 5000;
 }
 
 // 'owner': sou o dono (ou não há dono); 'yield': outro processo vivo é o dono;
@@ -277,7 +288,20 @@ async function doConnect(clientId, state, deps) {
   // Import dinamico: a lib so e necessaria quando alguem de fato usa o modo Baileys.
   const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, downloadMediaMessage } = deps.baileys || await import('@whiskeysockets/baileys');
 
-  const { state: authState, saveCreds } = await useMultiFileAuthState(path.join(SESSIONS_DIR, String(clientId)));
+  // Sessão gravada de forma atômica e só pelo processo dono (ver sessionAuthState.js).
+  // Nos testes (deps.baileys) usa o falso que vem junto.
+  const sessionFolder = path.join(SESSIONS_DIR, String(clientId));
+  let skipWarned = false;
+  const { state: authState, saveCreds } = deps.baileys
+    ? await useMultiFileAuthState(sessionFolder)
+    : await useSafeAuthState(sessionFolder, {
+      canWrite: isOwner,
+      onSkip: () => {
+        if (skipWarned) return;
+        skipWarned = true;
+        console.error(`Baileys [client ${clientId}]: este processo não é mais o dono da sessão; não grava mais as chaves.`);
+      }
+    });
   // Versão do WhatsApp Web (ver waVersion.js). Nos testes (deps.baileys) não vai à rede.
   const version = deps.getWaVersion ? await deps.getWaVersion() : (deps.baileys ? undefined : await waVersions.get());
   const sock = makeWASocket({
@@ -511,11 +535,17 @@ export async function reconnectAllBaileysClients(deps = {}) {
 
   // Subida do servidor: o processo mais novo vira o dono da sessão (ver owner.json).
   if (!deps.db) {
+    const previous = readOwner();
     writeOwner();
     console.log(`Baileys: processo ${INSTANCE_ID} assumiu a sessão do WhatsApp`);
     startOwnerWatchdog(() => reconnectAllBaileysClients(deps));
     startConnectionWatchdog();
     startRelayWorker();
+    const waitMs = startupWaitMs({ previous, instanceId: INSTANCE_ID });
+    if (waitMs) {
+      console.log(`Baileys: esperando ${Math.round(waitMs / 1000)}s o processo anterior (${previous.instanceId}) fechar a sessão antes de conectar.`);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
   }
 
   const { rows } = await dbImpl.query(

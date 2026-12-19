@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reconnectAllBaileysClients, connectClient, getConnectionState, getSharedConnectionState, sendViaBaileys, decideOwnership, resetClient, requestPairingCode, connectionHealth, checkConnections, sendTyping, buildMediaContent } from './baileysClient.js';
+import { reconnectAllBaileysClients, connectClient, getConnectionState, getSharedConnectionState, sendViaBaileys, decideOwnership, resetClient, requestPairingCode, startupWaitMs, connectionHealth, checkConnections, sendTyping, buildMediaContent } from './baileysClient.js';
 
 function makeFakeBaileysModule() {
   let makeWASocketCalls = 0;
@@ -643,4 +643,14 @@ test('408 de outro tipo (rede/timeout, sem ser QR esgotado) continua reconectand
   await connectClient('test-408-other-1', { baileys: fakeBaileys, setTimeout: (fn, ms) => scheduled.push({ fn, ms }) });
   await connectionUpdateHandler({ connection: 'close', lastDisconnect: { error: { output: { statusCode: 408 }, message: 'Connection Lost' } } });
   assert.equal(scheduled.length, 1);
+});
+
+test('startupWaitMs: outro processo ainda vivo como dono -> espera ele fechar antes de conectar', () => {
+  assert.equal(startupWaitMs({ previous: { instanceId: 'B', heartbeatAt: 100000 }, instanceId: 'A', now: 105000 }), 15000);
+});
+
+test('startupWaitMs: sem dono anterior, dono sou eu, ou dono morto -> conecta na hora', () => {
+  assert.equal(startupWaitMs({ previous: null, instanceId: 'A' }), 0);
+  assert.equal(startupWaitMs({ previous: { instanceId: 'A', heartbeatAt: 100000 }, instanceId: 'A', now: 105000 }), 0);
+  assert.equal(startupWaitMs({ previous: { instanceId: 'B', heartbeatAt: 0 }, instanceId: 'A', now: 61000 }), 0);
 });
